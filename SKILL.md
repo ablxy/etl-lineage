@@ -5,7 +5,9 @@ description: 分析本地 Pentaho Kettle / PDI 项目的 KJB、KTR、SQL 和配�
 
 # Kettle Ops
 
-在本文件所在目录运行 `uv run --locked kettle-ops <命令> --project <项目名>`。从其他目录调用时用 `uv run --project "<Skill 根目录>" --locked kettle-ops ...`。前一个 `--project` 指向 Python 工程，命令后的同名参数选 ETL 项目。
+已接入 MCP 时，先调用 `kettle_projects` 选择项目，再用 `kettle_status` 和对应的 `kettle_*` 工具查询。参数和维护模式见 [MCP 手册](references/mcp.md)。
+
+通过 CLI 操作时，在本文件所在目录运行 `uv run --locked kettle-ops <命令> --project <项目名>`。从其他目录调用时用 `uv run --project "<Skill 根目录>" --locked kettle-ops ...`。前一个 `--project` 指向 Python 工程，命令后的同名参数选 ETL 项目。
 
 先用 `status` 核对根目录、环境、扫描时间和版本。可用 `doctor` 列出已配置项目。示例环境 demo 只适合演示。若快照过旧，说明局限，在用户授权维护图谱时执行 `update`。首次部署见 [README](README.md)。
 

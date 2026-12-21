@@ -1,19 +1,11 @@
 import json
 import logging
-import platform
 from pathlib import Path
 from typing import Annotated
 
 import typer
-import yaml
-from neo4j.exceptions import DriverError, Neo4jError
-from pydantic import ValidationError
 
-from . import config
-from .graph import repository
-from .models import uid
-from .scanner import build
-from .services.query import Query
+from .operations import empty_result, execute
 
 app = typer.Typer(no_args_is_help=True, add_completion=False, pretty_exceptions_show_locals=False)
 ProjectOpt = Annotated[str | None, typer.Option("--project", "-p", help="项目名")]
@@ -39,69 +31,12 @@ def emit(result, fmt):
     typer.echo(text)
 
 
-def execute(cmd, value, project, depth, limit, fmt, path):
-    result = {
-        "success": False,
-        "command": cmd,
-        "query": value,
-        "project": project,
-        "summary": {},
-        "results": [],
-        "warnings": [],
-        "truncated": False,
-    }
-    try:
-        if fmt not in {"json", "markdown"}:
-            raise config.ConfigError("--format 仅支持 json 或 markdown")
-        settings = config.load(path)
-        depth = depth or min(5, settings.analysis.max_depth)
-        if depth > settings.analysis.max_depth:
-            raise config.ConfigError(f"--depth 超出最大深度 {settings.analysis.max_depth}")
-        limit = limit or settings.analysis.default_limit
-        db = settings.neo4j
-        with repository.connect(db) as driver, driver.session(database=db.database) as session:
-            if cmd == "doctor":
-                info = driver.get_server_info()
-                result["results"] = [
-                    {
-                        "python": platform.python_version(),
-                        "server": info.agent,
-                        "projects": [p.name for p in settings.projects],
-                    }
-                ]
-                if any(not p.root.is_dir() for p in settings.projects):
-                    raise config.ConfigError("存在不可访问的项目目录")
-            elif cmd == "init":
-                repository.initialize(session)
-                result["results"] = [{"schema": "ready"}]
-            else:
-                p = settings.select(project)
-                result["project"] = p.name
-                graph = session.execute_read(repository.load, p.name, cmd)
-                if cmd in {"scan", "update"}:
-                    new = build(p, graph, full=cmd == "scan")
-                    session.execute_write(repository.save, p.name, graph, new)
-                    graph = new
-                if not graph.nodes:
-                    raise config.ConfigError("项目尚未扫描，请先执行 scan")
-                meta = graph.nodes[uid("Project", p.name)].attrs
-                if meta["root"] != str(p.root) or meta["environment"] != p.environment:
-                    raise config.ConfigError("图谱的根目录或环境与配置不一致，请核对项目并更新")
-                service = Query(graph, p.name, depth)
-                rows = service.run("status" if cmd in {"scan", "update"} else cmd, value)
-                result.update(
-                    summary={"total": len(rows), **service.summary},
-                    results=rows[:limit],
-                    warnings=service.warnings,
-                    truncated=service.truncated or len(rows) > limit,
-                )
-        result["success"] = True
-    except config.ConfigError as exc:
-        result["warnings"].append(str(exc))
-    except (DriverError, Neo4jError) as exc:
-        result["warnings"].append(f"Neo4j {type(exc).__name__}，请检查服务、认证和 init 状态")
-    except (OSError, yaml.YAMLError, ValidationError, ValueError, LookupError, TypeError) as exc:
-        result["warnings"].append(f"{type(exc).__name__}，请检查配置、方言、项目文件和编码")
+def run_command(cmd, value, project, depth, limit, fmt, path):
+    if fmt not in {"json", "markdown"}:
+        result = empty_result(cmd, value, project)
+        result["warnings"].append("--format 仅支持 json 或 markdown")
+    else:
+        result = execute(cmd, value, project=project, depth=depth, limit=limit, path=path)
     emit(result, fmt)
     if not result["success"]:
         raise typer.Exit(1)
@@ -115,7 +50,7 @@ def register(name, description, argument):
         format: FormatOpt = "json",
         config: ConfigOpt = None,
     ):
-        execute(name, "", project, depth, limit, format, config)
+        run_command(name, "", project, depth, limit, format, config)
 
     def query(
         value: str,
@@ -125,12 +60,13 @@ def register(name, description, argument):
         format: FormatOpt = "json",
         config: ConfigOpt = None,
     ):
-        execute(name, value, project, depth, limit, format, config)
+        run_command(name, value, project, depth, limit, format, config)
 
     app.command(name, help=description)(query if argument else basic)
 
 
 for name, desc in {
+    "projects": "列出配置中的项目、环境和方言",
     "doctor": "检查 Python、配置与 Neo4j 连接",
     "init": "初始化图约束和索引",
     "scan": "全量扫描项目",

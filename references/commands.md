@@ -4,6 +4,7 @@
 
 | 操作 | 用法 |
 |---|---|
+| 列出项目、环境、方言 | `projects` |
 | 检查 Python、项目目录和数据库连接 | `doctor` |
 | 创建约束、索引 | `init` |
 | 全量重建或增量维护项目快照 | `scan --project erp`、`update --project erp` |

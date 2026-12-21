@@ -11,10 +11,12 @@ dependencies = [
   "python-dotenv>=1,<2",
   "sqlglot>=26,<31",
   "typer>=0.15,<1",
+  "mcp>=1.30,<2",
 ]
 
 [project.scripts]
 kettle-ops = "kettle_ops.cli:main"
+kettle-ops-mcp = "kettle_ops.mcp_server:main"
 
 [build-system]
 requires = ["hatchling"]

@@ -16,7 +16,7 @@ uv run --locked kettle-ops scan --project erp
 uv run --locked kettle-ops impact ERP.T_ORDER --project erp --format markdown
 ```
 
-初始化脚本只创建缺失的本地配置和随机口令文件。也可手动复制两个 YAML 模板，并在 .env 中设置 NEO4J_PASSWORD。密码和本地配置已被 Git 忽略。默认只在本机开放 Bolt 7687 端口，端口冲突可在 .env 中设置 NEO4J_PORT。数据库保存在命名卷 kettle-ops_data。使用 `docker compose stop` 停止服务，保留数据卷和首次设置的密码。
+初始化脚本只创建缺失的本地配置和随机口令文件。也可手动复制两个 YAML 模板，并在 .env 中设置 NEO4J_PASSWORD。密码和本地配置已被 Git 忽略。默认在本机开放 Bolt 7687 和 Neo4j Browser 7474 端口，端口冲突可在 .env 中设置 NEO4J_PORT。数据库保存在命名卷 kettle-ops_data。使用 `docker compose stop` 停止服务，保留数据卷和首次设置的密码。
 
 默认项目 erp 指向 [测试数据](tests/fixtures/erp)，环境为 demo。预计登记 6 个文件。订单血缘为 `ERP.T_ORDER → ODS.T_ORDER → ADS.ORDER_REPORT`。客户数据流独立。可通过以下命令核对调用链和推导依据。
 
@@ -29,6 +29,16 @@ uv run kettle-ops update --project erp
 ```
 
 更多 [合成样本与实测结果](samples/README.md) 覆盖零售结算、跨库同名会员表、故障巡检和 100 文件增量更新。
+
+## MCP 接入
+
+MCP 客户端可通过 stdio 或本机 Streamable HTTP 调用查询、血缘、影响分析和巡检工具。默认只读。Codex 接入样本时，在仓库根目录运行以下命令。
+
+```bash
+codex mcp add kettle-ops -- "$PWD/.venv/bin/kettle-ops-mcp" --config "$PWD/samples/projects.yaml"
+```
+
+详见 [MCP 客户端配置、工具参数和写入模式](references/mcp.md)。
 
 ## 接入实际项目
 
@@ -66,7 +76,7 @@ uv run kettle-ops update --project erp
 
 支持 KJB 调用和分支、[常见 KTR 步骤](references/kettle-format.md)、多语句 SQL、静态变量、文件引用和基础巡检。SQL 支持 SELECT、INSERT SELECT、CTAS、UPDATE、DELETE、MERGE、TRUNCATE、JOIN、CTE 和子查询。同一语句或启用的 HOP 路径产生可追溯的推导关系。对同一输入输出步骤保留一条最短路径。
 
-首版按大写表名匹配，需人工复核大小写敏感标识符、默认 schema、同义词和调用参数覆盖。暂未实现完整 Java properties 转义、动态 SQL 执行、字段级血缘、生产日志接入或 MCP。复杂查询和更新在内存中处理单个项目图，大项目部署前应按实际规模评估内存与耗时。
+首版按大写表名匹配，需人工复核大小写敏感标识符、默认 schema、同义词和调用参数覆盖。暂未实现完整 Java properties 转义、动态 SQL 执行、字段级血缘或生产日志接入。复杂查询和更新在内存中处理单个项目图，大项目部署前应按实际规模评估内存与耗时。
 
 ## 开发验证
 
