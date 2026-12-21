@@ -1,0 +1,63 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<transformation>
+  <info>
+    <name>交易明细与退款分流</name>
+    <parameters><parameter><name>MARKET</name><default_value>cn</default_value></parameter></parameters>
+  </info>
+  <connection>
+    <name>SHOP</name><type>POSTGRESQL</type><server>shop.example.invalid</server>
+    <database>shop</database><port>5432</port>
+  </connection>
+  <connection>
+    <name>WAREHOUSE</name><type>POSTGRESQL</type><server>${PG_HOST}</server>
+    <database>warehouse</database><port>5432</port>
+  </connection>
+  <order>
+    <hop><from>读取已支付订单</from><to>字段标准化</to><enabled>Y</enabled></hop>
+    <hop><from>字段标准化</from><to>写订单</to><enabled>Y</enabled></hop>
+    <hop><from>字段标准化</from><to>写核对清单</to><enabled>Y</enabled></hop>
+    <hop><from>读取退款</from><to>更新退款</to><enabled>Y</enabled></hop>
+    <hop><from>读取退款</from><to>写订单</to><enabled>N</enabled></hop>
+  </order>
+  <step>
+    <name>读取已支付订单</name><type>TableInput</type><connection>SHOP</connection>
+    <sql><![CDATA[
+      SELECT o.id, o.store_id, o.paid_at, p.amount
+      FROM ${SHOP_SCHEMA}.orders o
+      JOIN ${SHOP_SCHEMA}.payments p ON p.order_id = o.id
+      WHERE p.amount > 0 AND o.market = '${MARKET}'
+    ]]></sql>
+    <variables_active>Y</variables_active>
+  </step>
+  <step>
+    <name>字段标准化</name><type>SelectValues</type>
+    <fields><field><name>id</name><rename>order_id</rename></field>
+      <field><name>store_id</name></field><field><name>paid_at</name></field>
+      <field><name>amount</name></field></fields>
+    <distribute>N</distribute>
+  </step>
+  <step>
+    <name>写订单</name><type>TableOutput</type><connection>WAREHOUSE</connection>
+    <schema>${STAGE}</schema><table>orders</table>
+    <commit>500</commit><use_batch>Y</use_batch>
+  </step>
+  <step>
+    <name>写核对清单</name><type>TableOutput</type><connection>WAREHOUSE</connection>
+    <schema>ops</schema><table>payment_check</table>
+    <specify_fields>Y</specify_fields>
+    <fields><field><column_name>order_id</column_name><stream_name>order_id</stream_name></field></fields>
+  </step>
+  <step>
+    <name>读取退款</name><type>TableInput</type><connection>SHOP</connection>
+    <sql>SELECT refund_id, amount FROM %%SHOP_SCHEMA%%.refunds</sql>
+    <variables_active>Y</variables_active>
+  </step>
+  <step>
+    <name>更新退款</name><type>InsertUpdate</type><connection>WAREHOUSE</connection>
+    <lookup>
+      <schema>${STAGE}</schema><table>refunds</table>
+      <key><name>refund_id</name><field>refund_id</field><condition>=</condition></key>
+      <value><name>amount</name><rename>amount</rename><update>Y</update></value>
+    </lookup>
+  </step>
+</transformation>

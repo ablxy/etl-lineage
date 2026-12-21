@@ -1,0 +1,9 @@
+<job>
+  <name>同步订单</name>
+  <entries>
+    <entry><name>执行抽取</name><type>TRANS</type>
+      <filename>${Internal.Job.Filename.Directory}/../trans/order.ktr</filename>
+      <parameters><parameter><name>BATCH</name><value>daily</value></parameter></parameters>
+    </entry>
+  </entries>
+</job>

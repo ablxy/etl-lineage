@@ -1,0 +1,14 @@
+<job>
+  <name>门店采集</name>
+  <entries>
+    <entry><name>START</name><type>SPECIAL</type><start>Y</start></entry>
+    <entry>
+      <name>载入订单和退款</name><type>TRANS</type>
+      <filename>${Internal.Job.Filename.Directory}/../trans/load.ktr</filename>
+      <parameters><parameter><name>MARKET</name><value>${REGION}</value></parameter></parameters>
+    </entry>
+  </entries>
+  <hops>
+    <hop><from>START</from><to>载入订单和退款</to><unconditional>Y</unconditional></hop>
+  </hops>
+</job>

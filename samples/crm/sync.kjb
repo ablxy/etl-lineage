@@ -1,0 +1,20 @@
+<job>
+  <name>会员归集</name>
+  <entries>
+    <entry><name>START</name><type>SPECIAL</type><start>Y</start></entry>
+    <entry><name>东区</name><type>TRANS</type>
+      <filename>${Internal.Job.Filename.Directory}/east/customer.ktr</filename>
+    </entry>
+    <entry><name>西区</name><type>TRANS</type>
+      <filename>${Internal.Job.Filename.Directory}/west/customer.ktr</filename>
+    </entry>
+    <entry><name>汇总</name><type>SQL</type><connection>HUB</connection>
+      <sqlfromfile>Y</sqlfromfile><sqlfilename>rollup.sql</sqlfilename>
+    </entry>
+  </entries>
+  <hops>
+    <hop><from>START</from><to>东区</to><unconditional>Y</unconditional></hop>
+    <hop><from>东区</from><to>西区</to><evaluation>Y</evaluation></hop>
+    <hop><from>西区</from><to>汇总</to><evaluation>Y</evaluation></hop>
+  </hops>
+</job>

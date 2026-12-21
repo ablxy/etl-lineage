@@ -1,0 +1,12 @@
+<job>
+  <name>循环入口 A</name>
+  <entries>
+    <entry><name>调用 B</name><type>JOB</type><filename>loop_b.kjb</filename></entry>
+    <entry><name>失效转换</name><type>TRANS</type><filename>removed.ktr</filename></entry>
+    <entry><name>动态任务</name><type>JOB</type><filename>${RUNTIME_JOB}.kjb</filename></entry>
+  </entries>
+  <hops>
+    <hop><from>调用 B</from><to>失效转换</to><evaluation>Y</evaluation></hop>
+    <hop><from>调用 B</from><to>动态任务</to><evaluation>N</evaluation></hop>
+  </hops>
+</job>

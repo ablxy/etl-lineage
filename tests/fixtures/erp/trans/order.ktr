@@ -1,0 +1,27 @@
+<transformation>
+  <info><name>订单转换</name></info>
+  <connection><name>ERP</name><type>ORACLE</type><server>${DB_HOST}</server><database>ERP</database></connection>
+  <order>
+    <hop><from>订单输入</from><to>字段处理</to><enabled>Y</enabled></hop>
+    <hop><from>字段处理</from><to>写入订单</to><enabled>Y</enabled></hop>
+    <hop><from>客户输入</from><to>写入客户</to><enabled>Y</enabled></hop>
+    <hop><from>客户输入</from><to>写入订单</to><enabled>N</enabled></hop>
+  </order>
+  <step>
+    <name>订单输入</name><type>TableInput</type><connection>ERP</connection>
+    <sql>SELECT id FROM ${DB_SCHEMA}.T_ORDER</sql>
+  </step>
+  <step><name>字段处理</name><type>SelectValues</type>
+    <fields><field><name>id</name><rename>order_id</rename></field></fields>
+  </step>
+  <step><name>写入订单</name><type>TableOutput</type><connection>ERP</connection>
+    <schema>ODS</schema><table>T_ORDER</table>
+    <fields><field><column_name>ORDER_ID</column_name><stream_name>order_id</stream_name></field></fields>
+  </step>
+  <step><name>客户输入</name><type>TableInput</type><connection>ERP</connection>
+    <sql>SELECT id FROM ERP.CUSTOMER</sql>
+  </step>
+  <step><name>写入客户</name><type>InsertUpdate</type><connection>ERP</connection>
+    <lookup><schema>ODS</schema><table>CUSTOMER</table><key><name>ID</name><field>id</field></key></lookup>
+  </step>
+</transformation>

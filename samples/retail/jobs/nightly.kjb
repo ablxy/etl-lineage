@@ -1,0 +1,35 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<job>
+  <name>门店夜间结算</name>
+  <entries>
+    <entry><name>START</name><type>SPECIAL</type><start>Y</start></entry>
+    <entry>
+      <name>采集</name><type>JOB</type>
+      <filename>${Internal.Job.Filename.Directory}/extract.kjb</filename>
+    </entry>
+    <entry>
+      <name>构建订单明细</name><type>SQL</type><connection>WAREHOUSE</connection>
+      <sqlfromfile>Y</sqlfromfile>
+      <sqlfilename>${Internal.Job.Filename.Directory}/../sql/fact.sql</sqlfilename>
+    </entry>
+    <entry>
+      <name>门店日报</name><type>SQL</type><connection>BI</connection>
+      <sqlfromfile>Y</sqlfromfile>
+      <sqlfilename>../sql/daily.sql</sqlfilename>
+    </entry>
+    <entry>
+      <name>失败留痕</name><type>SQL</type><connection>WAREHOUSE</connection>
+      <sqlfromfile>N</sqlfromfile>
+      <sqlfilename>../sql/retired_failure_handler.sql</sqlfilename>
+      <sql>INSERT INTO ops.failed_runs (job_name) VALUES ('nightly')</sql>
+    </entry>
+    <entry><name>终止批次</name><type>ABORT</type></entry>
+  </entries>
+  <hops>
+    <hop><from>START</from><to>采集</to><unconditional>Y</unconditional></hop>
+    <hop><from>采集</from><to>构建订单明细</to><evaluation>Y</evaluation></hop>
+    <hop><from>构建订单明细</from><to>门店日报</to><evaluation>Y</evaluation></hop>
+    <hop><from>采集</from><to>失败留痕</to><evaluation>N</evaluation></hop>
+    <hop><from>失败留痕</from><to>终止批次</to><unconditional>Y</unconditional></hop>
+  </hops>
+</job>

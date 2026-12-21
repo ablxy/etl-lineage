@@ -1,0 +1,36 @@
+[project]
+name = "kettle-ops-skill"
+version = "0.5.0"
+description = "Static Kettle dependency and lineage analysis for operations agents"
+requires-python = ">=3.12,<3.13"
+dependencies = [
+  "lxml>=5.3,<7",
+  "neo4j>=5.26,<7",
+  "pydantic>=2.10,<3",
+  "pyyaml>=6,<7",
+  "python-dotenv>=1,<2",
+  "sqlglot>=26,<31",
+  "typer>=0.15,<1",
+]
+
+[project.scripts]
+kettle-ops = "kettle_ops.cli:main"
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/kettle_ops"]
+
+[tool.hatch.build.targets.wheel.force-include]
+"cypher/init.cypher" = "kettle_ops/graph/init.cypher"
+
+[dependency-groups]
+dev = ["pytest>=8", "ruff>=0.11"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+
+[tool.ruff]
+line-length = 100

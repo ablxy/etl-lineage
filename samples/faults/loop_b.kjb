@@ -1,0 +1,6 @@
+<job>
+  <name>循环入口 B</name>
+  <entries>
+    <entry><name>返回 A</name><type>JOB</type><filename>loop_a.kjb</filename></entry>
+  </entries>
+</job>

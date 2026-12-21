@@ -1,0 +1,26 @@
+<transformation>
+  <info><name>会员归集 east</name></info>
+  <connection>
+    <name>EAST</name><type>MYSQL</type><server>east.example.invalid</server>
+    <port>3306</port><database>core</database>
+  </connection>
+  <connection>
+    <name>HUB</name><type>MYSQL</type><server>hub.example.invalid</server>
+    <port>3306</port><database>mart</database>
+  </connection>
+  <order>
+    <hop><from>查询会员</from><to>同步会员</to><enabled>Y</enabled></hop>
+  </order>
+  <step>
+    <name>查询会员</name><type>TableInput</type><connection>EAST</connection>
+    <sql>SELECT id AS customer_id, tier, 'east' AS region FROM core.customer WHERE active=1</sql>
+  </step>
+  <step>
+    <name>同步会员</name><type>InsertUpdate</type><connection>HUB</connection>
+    <lookup><schema>staging</schema><table>customer_east</table>
+      <key><name>customer_id</name><field>customer_id</field><condition>=</condition></key>
+      <value><name>tier</name><rename>tier</rename><update>Y</update></value>
+      <value><name>region</name><rename>region</rename><update>Y</update></value>
+    </lookup>
+  </step>
+</transformation>

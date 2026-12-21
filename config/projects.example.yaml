@@ -1,0 +1,13 @@
+projects:
+  - name: erp
+    root: ../tests/fixtures/erp
+    environment: demo
+    dialect: oracle
+    default_connection: ERP
+    include: ["**/*.kjb", "**/*.ktr", "**/*.sql", "**/*.properties", "**/*.sh"]
+    exclude: ["**/backup/**", "**/.git/**", "**/logs/**"]
+    properties: [kettle.properties]
+    # Map local connection names to stable physical database identifiers.
+    databases:
+      ERP: oracle01/ERP
+      ERP_REPORT: oracle01/ERP

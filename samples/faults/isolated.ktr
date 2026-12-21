@@ -1,0 +1,18 @@
+<transformation>
+  <info><name>待核查的历史转换</name></info>
+  <order>
+    <hop><from>读分区</from><to>自定义处理</to><enabled>Y</enabled></hop>
+    <hop><from>自定义处理</from><to>写分区</to><enabled>Y</enabled></hop>
+    <hop><from>读分区</from><to>已移除的步骤</to><enabled>Y</enabled></hop>
+  </order>
+  <step>
+    <name>读分区</name><type>TableInput</type><connection>RETIRED</connection>
+    <sql>SELECT * FROM ${DW_SCHEMA}.EVENTS_${BATCH_DAY}</sql>
+  </step>
+  <step><name>自定义处理</name><type>CustomLegacyPlugin</type></step>
+  <step>
+    <name>写分区</name><type>TableOutput</type><connection>DW</connection>
+    <schema>ods</schema><table>placeholder</table><tablename_in_field>Y</tablename_in_field>
+    <tablename_field>partition_name</tablename_field>
+  </step>
+</transformation>

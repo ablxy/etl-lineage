@@ -1,0 +1,28 @@
+projects:
+  - name: sample_retail
+    root: retail
+    environment: demo
+    dialect: postgres
+    default_connection: WAREHOUSE
+    databases:
+      SHOP: pg-demo/shop
+      WAREHOUSE: pg-demo/warehouse
+      BI: pg-demo/warehouse
+    properties: [config/base.properties, config/demo.properties]
+  - name: sample_crm
+    root: crm
+    environment: demo
+    dialect: mysql
+    default_connection: HUB
+    databases:
+      EAST: mysql-east/core
+      WEST: mysql-west/core
+      HUB: mysql-hub/mart
+  - name: sample_faults
+    root: faults
+    environment: demo
+    dialect: oracle
+    default_connection: DW
+    databases:
+      DW: oracle-demo/dw
+    properties: [kettle.properties]

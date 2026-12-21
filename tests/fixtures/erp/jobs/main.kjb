@@ -1,0 +1,16 @@
+<job>
+  <name>每日订单</name>
+  <entries>
+    <entry><name>开始</name><type>SPECIAL</type></entry>
+    <entry><name>订单处理</name><type>JOB</type>
+      <filename>${Internal.Job.Filename.Directory}/order.kjb</filename>
+    </entry>
+    <entry><name>失败退出</name><type>ABORT</type></entry>
+    <entry><name>日报</name><type>SQL</type><sqlfilename>../report.sql</sqlfilename></entry>
+  </entries>
+  <hops>
+    <hop><from>开始</from><to>订单处理</to><unconditional>Y</unconditional></hop>
+    <hop><from>订单处理</from><to>失败退出</to><evaluation>N</evaluation></hop>
+    <hop><from>订单处理</from><to>日报</to><evaluation>Y</evaluation></hop>
+  </hops>
+</job>
