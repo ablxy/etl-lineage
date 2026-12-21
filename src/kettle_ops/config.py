@@ -63,6 +63,8 @@ def load(path: Path | None = None) -> Settings:
         data.update(yaml.safe_load(path.read_text()))
     data.setdefault("neo4j", {})
     settings = Settings.model_validate(data)
+    if uri := os.getenv("KETTLE_NEO4J_URI"):
+        settings.neo4j.uri = uri
     if len({p.name for p in settings.projects}) != len(settings.projects):
         raise ConfigError("项目名必须唯一")
     for p in settings.projects:

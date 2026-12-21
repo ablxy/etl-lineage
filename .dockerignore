@@ -1,0 +1,8 @@
+**
+!pyproject.toml
+!uv.lock
+!src/
+!src/kettle_ops/
+!src/kettle_ops/**/*.py
+!cypher/
+!cypher/init.cypher

@@ -65,7 +65,7 @@ def test_stdio_read_only(tmp_path):
 
 def test_streamable_http():
     async def run():
-        app = create_server(SAMPLES).streamable_http_app()
+        app = create_server(SAMPLES, host="0.0.0.0").streamable_http_app()
         async with (
             app.router.lifespan_context(app),
             httpx.AsyncClient(transport=httpx.ASGITransport(app=app)) as client,
@@ -75,6 +75,33 @@ def test_streamable_http():
             await session.initialize()
             assert (await invoke(session, "projects"))["summary"]["total"] == 3
             assert not WRITES.intersection(t.name for t in (await session.list_tools()).tools)
+            rejected = await client.post(
+                "http://untrusted.invalid:8765/mcp",
+                headers={"Content-Type": "application/json"},
+                json={},
+            )
+            assert rejected.status_code == 421
+
+    asyncio.run(run())
+
+
+@pytest.mark.parametrize(("ready", "status"), [(False, 503), (True, 200)])
+def test_container_config_and_health(monkeypatch, ready, status):
+    monkeypatch.setenv("KETTLE_NEO4J_URI", "bolt://neo4j:7687")
+    assert load(SAMPLES).neo4j.uri == "bolt://neo4j:7687"
+
+    def doctor(cmd, *, path):
+        assert cmd == "doctor" and path == SAMPLES
+        return {"success": ready, "warnings": ["internal details"]}
+
+    monkeypatch.setattr("kettle_ops.mcp_server.execute", doctor)
+
+    async def run():
+        app = create_server(SAMPLES, host="0.0.0.0").streamable_http_app()
+        async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app)) as client:
+            response = await client.get("http://127.0.0.1:8765/health")
+            assert response.status_code == status
+            assert "internal details" not in response.text
 
     asyncio.run(run())
 

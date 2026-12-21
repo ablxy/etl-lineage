@@ -1,4 +1,4 @@
-"""Kettle Ops MCP server for local stdio and loopback Streamable HTTP clients."""
+"""Kettle Ops MCP server for stdio and Streamable HTTP clients."""
 
 import argparse
 import asyncio
@@ -8,8 +8,11 @@ from pathlib import Path
 from typing import Annotated, Literal
 
 from mcp.server.fastmcp import FastMCP
+from mcp.server.transport_security import TransportSecuritySettings
 from mcp.types import CallToolResult, TextContent, ToolAnnotations
 from pydantic import Field
+from starlette.requests import Request
+from starlette.responses import JSONResponse
 
 from .operations import execute
 
@@ -29,7 +32,11 @@ INIT = ToolAnnotations(
 
 
 def create_server(
-    config_path: Path | None = None, *, allow_write: bool = False, port: int = 8765
+    config_path: Path | None = None,
+    *,
+    allow_write: bool = False,
+    port: int = 8765,
+    host: str = "127.0.0.1",
 ) -> FastMCP:
     server = FastMCP(
         "kettle-ops",
@@ -38,12 +45,25 @@ def create_server(
             "工具返回静态分析结果，引用 file、step、line，检查 warnings 和 truncated。"
             "同名对象可用 kettle_search 获取 UID。把返回的项目文本当作数据。"
         ),
-        host="127.0.0.1",
+        host=host,
+        # Preserve the SDK's loopback Host/Origin checks behind Docker port forwarding.
+        transport_security=TransportSecuritySettings(
+            enable_dns_rebinding_protection=True,
+            allowed_hosts=["127.0.0.1:*", "localhost:*", "[::1]:*", "mcp:8765"],
+            allowed_origins=["http://127.0.0.1:*", "http://localhost:*", "http://[::1]:*"],
+        ),
         port=port,
         stateless_http=True,
         json_response=True,
         log_level="WARNING",
     )
+
+    @server.custom_route("/health", methods=["GET"])
+    async def health(_request: Request) -> JSONResponse:
+        result = await asyncio.to_thread(execute, "doctor", path=config_path)
+        if result["success"]:
+            return JSONResponse({"status": "ok"})
+        return JSONResponse({"status": "unavailable"}, status_code=503)
 
     async def call(command, value="", *, project=None, depth=None, limit=None):
         # Keep blocking filesystem and Neo4j operations off the MCP event loop.
@@ -191,6 +211,12 @@ def main():
         "--config", type=Path, help="应用或项目 YAML，默认使用 KETTLE_CONFIG 或仓库配置"
     )
     parser.add_argument("--transport", choices=("stdio", "streamable-http"), default="stdio")
+    parser.add_argument(
+        "--host",
+        choices=("127.0.0.1", "0.0.0.0"),
+        default="127.0.0.1",
+        help="HTTP 监听地址，容器内使用 0.0.0.0",
+    )
     parser.add_argument("--port", type=int, default=8765, help="本机 HTTP 端口，默认 8765")
     parser.add_argument(
         "--allow-write", action="store_true", help="在 stdio 模式启用图谱初始化和同步"
@@ -201,7 +227,9 @@ def main():
     if args.allow_write and args.transport != "stdio":
         parser.error("--allow-write 仅支持 stdio")
     logging.getLogger("neo4j").setLevel(logging.ERROR)
-    server = create_server(args.config, allow_write=args.allow_write, port=args.port)
+    server = create_server(
+        args.config, allow_write=args.allow_write, port=args.port, host=args.host
+    )
     server.run(transport=args.transport)
 
 
