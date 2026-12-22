@@ -4,9 +4,11 @@ import logging
 
 import sqlglot
 from sqlglot import exp
+from sqlglot.errors import SqlglotError
 from sqlglot.optimizer.scope import Scope, traverse_scope
 
 from .base import VAR, Context
+from .columns import SQLColumns
 
 # SQLGlot's unsupported-command warnings contain fragments of the source.
 logging.getLogger("sqlglot").setLevel(logging.ERROR)
@@ -75,6 +77,7 @@ def parse_sql(ctx: Context, owner, text, line, connection):
         )
         ctx.link(owner, "DEFINES" if owner == ctx.file_id else "HAS_SQL", sql, number)
         reads, writes = [], []
+        table_ids = {}
         for rel, table in tables(stmt):
             if not isinstance(table.this, exp.Identifier):
                 ctx.issue("dynamic-table", number, status="dynamic")
@@ -86,7 +89,19 @@ def parse_sql(ctx: Context, owner, text, line, connection):
             lineno = line + table.this.meta.get("line", start) - 1
             key = ctx.table(sql, rel, resolved, lineno, connection, raw)
             if key:
+                table_ids[id(table)] = key
                 (reads if rel == "READS" else writes).append(key)
+        try:
+            SQLColumns(ctx, sql, table_ids, line).analyze(stmt, owner, writes)
+        except (
+            SqlglotError,
+            ValueError,
+            LookupError,
+            RecursionError,
+            TypeError,
+            AttributeError,
+        ) as exc:
+            ctx.column_warning(sql, f"字段解析不完整 ({type(exc).__name__})")
         for source in reads:
             for target in writes:
                 ctx.link(source, "FLOWS_TO", target, number, "inferred", via=[sql])

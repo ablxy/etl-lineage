@@ -30,6 +30,11 @@ class Context:
         self.databases = dict(project.databases)
         self.step = ""
         self.sql_line = 1
+        self.streams = {}
+        self.schemas = {
+            key.upper(): [col.upper() for col in cols]
+            for key, cols in project.table_columns.items()
+        }
         directory = str((project.root / path).parent)
         for key in (
             "Internal.Job.Filename.Directory",
@@ -65,6 +70,33 @@ class Context:
                 file=self.path, line=line, step=self.step, code=code, status=status, detail=detail
             )
         )
+
+    def column_warning(self, owner, reason):
+        warnings = self.graph.nodes[owner].attrs.setdefault("column_warnings", [])
+        if reason not in warnings:
+            warnings.append(reason)
+
+    def schema(self, table):
+        node = self.graph.nodes[table]
+        qualified = f"{node.attrs['database']}:{node.name}".upper()
+        return self.schemas.get(qualified, self.schemas.get(node.name, []))
+
+    def column(self, table, name, line):
+        parent = self.graph.nodes[table]
+        name = name.upper()
+        key = uid("Column", table, name)
+        if key in self.graph.nodes:
+            return key
+        self.graph.add(
+            Node(
+                uid=key,
+                kind="Column",
+                name=f"{parent.name}.{name}",
+                attrs={"table_uid": table, "column": name, **parent.attrs},
+            )
+        )
+        self.link(table, "HAS_COLUMN", key, line)
+        return key
 
     def variable(self, key):
         if key in self.local:

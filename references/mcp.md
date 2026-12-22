@@ -1,6 +1,6 @@
 # Kettle Ops MCP
 
-服务入口为 `kettle-ops-mcp`。默认 stdio，由客户端按需启动，提供 17 个只读工具。MCP 和 CLI 使用同一套项目配置、Neo4j 快照和查询逻辑。
+服务入口为 `kettle-ops-mcp`。默认 stdio，由客户端按需启动，提供 21 个只读工具。MCP 和 CLI 使用同一套项目配置、Neo4j 快照和查询逻辑。
 
 ## 接入双容器部署
 
@@ -54,9 +54,14 @@ uv run --locked kettle-ops-mcp --transport streamable-http --port 8765 --config 
 | kettle_status、kettle_errors、kettle_unresolved | project |
 | kettle_search | project、keyword |
 | kettle_flow、kettle_callers、kettle_dependencies、kettle_references | project、file |
-| kettle_usage、kettle_upstream、kettle_downstream、kettle_impact | project、table |
+| kettle_columns | project、table（表名或表 UID） |
+| kettle_column_issues、kettle_logs | project |
+| kettle_diagnose | project、log（kettle_logs 返回的文件名） |
+| kettle_usage、kettle_upstream、kettle_downstream、kettle_impact | project、table（表或字段的全名或 UID） |
 | kettle_variable、kettle_connection | project、name |
 | kettle_inspect | project，可选 check，取 all、orphans、cycles、multiple-writers 或 broken-references |
+
+例如向 `kettle_upstream` 传入 `{"project":"sample_retail","table":"MART.CITY_DAILY.REVENUE"}`，可以追到 `SHOP.PAYMENTS.AMOUNT`。结果缺失时查 `kettle_column_issues`。调用 `kettle_diagnose` 时传入 `{"project":"sample_retail","log":"nightly-demo.log"}`。日志诊断的限制见 [故障排查](troubleshooting.md)。
 
 列表查询可传 `limit`（1 至 500），递归查询可传 `depth`（受 analysis.max_depth 限制）。重名时用相对路径或搜索结果的 UID。工具同时返回 structuredContent 和 JSON 文本。先检查 isError，再看 warnings、truncated 和 results。解析异常、过期证据与推导关系的含义见 [图谱约定](graph-schema.md)。
 

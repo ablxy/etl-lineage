@@ -109,6 +109,9 @@ def test_container_config_and_health(monkeypatch, ready, status):
 @pytest.mark.skipif(os.getenv("KETTLE_TEST_NEO4J") != "1", reason="requires local Neo4j")
 def test_stdio_graph_lifecycle(demo, tmp_path):
     project = demo.name = "test_mcp_" + uuid4().hex
+    demo.log_dir = tmp_path / "logs"
+    demo.log_dir.mkdir()
+    (demo.log_dir / "test.log").write_text("2026/01/01 01:02:03 - test - ERROR: ORA-00942")
     path = tmp_path / "projects.yaml"
     path.write_text(yaml.safe_dump({"projects": [demo.model_dump(mode="json")]}))
     db = load(path).neo4j
@@ -127,6 +130,11 @@ def test_stdio_graph_lifecycle(demo, tmp_path):
             assert first["results"][0]["files"] == 6
             for cmd, kwargs in [
                 ("status", {}),
+                ("columns", {"table": "ODS.T_ORDER"}),
+                ("upstream", {"table": "ADS.ORDER_REPORT.ORDER_ID"}),
+                ("column_issues", {}),
+                ("logs", {}),
+                ("diagnose", {"log": "test.log"}),
                 ("flow", {"file": "main.kjb"}),
                 ("callers", {"file": "order.ktr"}),
                 ("dependencies", {"file": "main.kjb"}),
@@ -144,7 +152,10 @@ def test_stdio_graph_lifecycle(demo, tmp_path):
             ]:
                 data = await invoke(session, cmd, project=project, **kwargs)
                 assert data == execute(
-                    cmd, next(iter(kwargs.values()), ""), project=project, path=path
+                    cmd.replace("_", "-"),
+                    next(iter(kwargs.values()), ""),
+                    project=project,
+                    path=path,
                 )
             shallow = await invoke(
                 session, "downstream", project=project, table="ERP.T_ORDER", depth=1

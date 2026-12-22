@@ -21,9 +21,11 @@ class Project(BaseModel):
     dialect: str = ""
     default_connection: str = "default"
     databases: dict[str, str] = {}
+    table_columns: dict[str, list[str]] = {}
     include: list[str] = ["**/*.kjb", "**/*.ktr", "**/*.sql", "**/*.properties", "**/*.sh"]
     exclude: list[str] = ["**/.git/**", "**/backup/**", "**/logs/**"]
     properties: list[Path] = []
+    log_dir: Path | None = None
     encoding: str = "utf-8-sig"
 
 

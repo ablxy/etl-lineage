@@ -4,11 +4,11 @@
 
 ## 本地实测
 
-| 项目 | 方言 | 登记文件 | 节点 | 关系 | 解析异常或不确定项 |
-|---|---|---:|---:|---:|---:|
-| [sample_retail](retail/jobs/nightly.kjb) | PostgreSQL | 8 | 55 | 108 | 0 |
-| [sample_crm](crm/sync.kjb) | MySQL | 5 | 32 | 53 | 0 |
-| [sample_faults](faults/loop_a.kjb) | Oracle | 8 | 30 | 42 | 11 |
+| 项目 | 方言 | 登记文件 | 节点 | 关系 | 字段 | 字段血缘关系 | 字段缺口 | 解析异常或不确定项 |
+|---|---|---:|---:|---:|---:|---:|---:|---:|
+| [sample_retail](retail/jobs/nightly.kjb) | PostgreSQL | 8 | 81 | 193 | 26 | 14 | 0 | 0 |
+| [sample_crm](crm/sync.kjb) | MySQL | 5 | 47 | 101 | 15 | 8 | 0 | 0 |
+| [sample_faults](faults/loop_a.kjb) | Oracle | 8 | 36 | 67 | 6 | 5 | 1 | 11 |
 
 共 22 个源文件，其中 [retired.sql](retail/backup/retired.sql) 用于验证排除规则。全量扫描登记 21 个文件。紧接着运行 update 时，19 个未变文件跳过，2 个损坏文件重试，节点和关系总数保持不变。
 
@@ -26,10 +26,14 @@ done
 
 ```bash
 uv run kettle-ops impact SHOP.ORDERS --config samples/projects.yaml --project sample_retail
+uv run kettle-ops upstream MART.CITY_DAILY.REVENUE --config samples/projects.yaml --project sample_retail
+uv run kettle-ops diagnose nightly-demo.log --config samples/projects.yaml --project sample_retail
 uv run kettle-ops downstream SHOP.REFUNDS --config samples/projects.yaml --project sample_retail
 ```
 
 [采集转换](retail/trans/load.ktr) 将订单数据分流到核对表 OPS.PAYMENT_CHECK 和暂存表 STG_CN.ORDERS。后者经 [销售明细](retail/sql/fact.sql) 写入 DW.FACT_SALES，再进入 [门店日报](retail/sql/daily.sql) 的 MART.CITY_DAILY。预期影响 4 张下游表、2 个 Job 和 1 个转换。退款只应流向 STG_CN.REFUNDS 和 OPS.REFUND_COUNT。KJB 的失败分支使用内嵌 SQL，编辑器中残留的旧文件路径应被忽略。
+
+日报收入经由销售明细和暂存订单回溯到 SHOP.PAYMENTS.AMOUNT。[模拟失败日志](retail/logs/nightly-demo.log) 独立于扫描清单，用于验证写订单时的重复键错误定位。
 
 ### 跨库同名表
 

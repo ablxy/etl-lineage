@@ -127,7 +127,7 @@ def build(project: Project, old: Graph | None = None, *, full=False):
         paths[source] = path
         for _, key, value in properties(raw.decode(project.encoding)):
             variables[key] = (value, source)
-    signature = digest(("v2" + project.model_dump_json() + repr(configs)).encode())
+    signature = digest(("v3" + project.model_dump_json() + repr(configs)).encode())
     pid = uid("Project", project.name)
     previous = old.nodes.get(pid)
     if previous and previous.attrs.get("root") != str(project.root):
@@ -221,7 +221,14 @@ def build(project: Project, old: Graph | None = None, *, full=False):
             if source_file.status == "resolved":
                 source_file.status = "partial"
     stats.update(
-        issues=len(graph.issues), nodes=len(graph.nodes) + 1, relationships=len(graph.edges)
+        columns=sum(n.kind == "Column" for n in graph.nodes.values()),
+        column_links=sum(e.relation == "DERIVED_FROM" for e in graph.edges.values()),
+        column_issue_count=sum(
+            len(n.attrs.get("column_warnings", [])) for n in graph.nodes.values()
+        ),
+        issues=len(graph.issues),
+        nodes=len(graph.nodes) + 1,
+        relationships=len(graph.edges),
     )
     graph.add(
         Node(

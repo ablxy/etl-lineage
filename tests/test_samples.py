@@ -92,6 +92,11 @@ def test_retail_paths_and_modes(sample, scan):
     assert {r["origin"] for r in q.run("variable", "REGION")} == {"config/demo.properties"}
     assert q.run("variable", "MARKET")[0]["origin"] == "trans/load.ktr"
     assert len(q.run("references", "sql/fact.sql")) == 1
+    assert [row["source"] for row in q.run("upstream", "MART.CITY_DAILY.REVENUE")] == [
+        "DW.FACT_SALES.AMOUNT",
+        "STG_CN.ORDERS.AMOUNT",
+        "SHOP.PAYMENTS.AMOUNT",
+    ]
     q.run("impact", "SHOP.ORDERS")
     assert q.summary == {
         "affected_tables": 4,

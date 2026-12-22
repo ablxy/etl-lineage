@@ -19,6 +19,7 @@
     <name>同步会员</name><type>InsertUpdate</type><connection>HUB</connection>
     <lookup><schema>staging</schema><table>customer_west</table>
       <key><name>customer_id</name><field>customer_id</field><condition>=</condition></key>
+      <value><name>customer_id</name><rename>customer_id</rename><update>N</update></value>
       <value><name>tier</name><rename>tier</rename><update>Y</update></value>
       <value><name>region</name><rename>region</rename><update>Y</update></value>
     </lookup>

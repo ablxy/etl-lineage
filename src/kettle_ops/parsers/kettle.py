@@ -1,10 +1,12 @@
 from collections import defaultdict, deque
+from dataclasses import replace
 
 from lxml import etree
 
 from kettle_ops.models import digest
 
 from .base import DYNAMIC, Context
+from .columns import write_field
 from .sql import parse_sql
 
 
@@ -66,6 +68,15 @@ def sql_step(ctx, key, node, connection):
     return [], None
 
 
+def mapping_names(mapping):
+    name = get(mapping, "name")
+    if mapping.tag == "key":
+        return name, get(mapping, "field", name)
+    if mapping.tag == "value":
+        return get(mapping, "rename", name), name
+    return get(mapping, "stream_name"), get(mapping, "column_name")
+
+
 def output_step(ctx, key, node, connection):
     base = "lookup/" if node.find("lookup/table") is not None else ""
     raw = ".".join(x for x in (get(node, base + "schema"), get(node, base + "table")) if x)
@@ -73,13 +84,7 @@ def output_step(ctx, key, node, connection):
     name = ctx.resolve(raw, key, line)
     fields = []
     for field in node.xpath("fields/field|lookup/key|lookup/value|key|value"):
-        left = get(field, "stream_name") or get(field, "stream") or get(field, "name")
-        right = (
-            get(field, "column_name")
-            or get(field, "rename")
-            or get(field, "field")
-            or get(field, "name")
-        )
+        left, right = mapping_names(field)
         fields.append(f"{field.tag}:{left}->{right}")
     ctx.graph.nodes[key].attrs["fields"] = fields
     if flag(node, "tablename_in_field", "N"):
@@ -157,6 +162,101 @@ def infer_paths(ctx, adjacency, inputs, outputs):
                     queue.append((target, [*path, target]))
 
 
+def select_names(node, name):
+    selected = node.findall("fields/field")
+    names = [get(f, "rename", name).upper() for f in selected if get(f, "name").upper() == name]
+    if not names and (
+        not selected
+        or flag(node, "fields/select_unspecified", get(node, "select_unspecified", "N"))
+    ):
+        names = [name]
+    removed = {get(f, "name").upper() for f in node.findall("fields/remove")}
+    renames = {
+        get(f, "name").upper(): get(f, "rename", get(f, "name")).upper()
+        for f in node.findall("fields/meta")
+    }
+    return [renames.get(n, n) for n in names if n not in removed]
+
+
+def map_output(ctx, key, node, table, field, via):
+    plugin = get(node, "type")
+    if plugin == "TableOutput":
+        mappings = node.findall("fields/field")
+        if not flag(node, "specify_fields", "Y" if mappings else "N"):
+            write_field(ctx, key, table, field.name, field, node.sourceline, via)
+            return
+        if not mappings:
+            ctx.column_warning(key, "已启用显式映射但未提供字段清单")
+        for mapping in mappings:
+            if get(mapping, "stream_name").upper() == field.name:
+                write_field(
+                    ctx, key, table, get(mapping, "column_name"), field, mapping.sourceline, via
+                )
+        return
+    for mapping in node.xpath("lookup/key|lookup/value|key|value"):
+        stream, target = mapping_names(mapping)
+        if stream.upper() != field.name or not target:
+            continue
+        if mapping.tag == "key":
+            column = ctx.column(table, target, mapping.sourceline)
+            ctx.link(key, "READS_COLUMN", column, mapping.sourceline, role="match")
+            continue
+        if plugin != "Delete":
+            write_field(ctx, key, table, target, field, mapping.sourceline, via)
+
+
+def infer_columns(ctx, adjacency, nodes, outputs):
+    # Identify traversal states by step and stream field. Reconverging branches
+    # can carry different names for the same physical input column.
+    received = defaultdict(set)
+    for start, (sql, fields) in ctx.streams.items():
+        if get(nodes[start], "type") not in {"TableInput", "DBJoin"}:
+            continue
+        for field in fields:
+            if not field.name:
+                ctx.column_warning(start, "输入表达式缺少字段别名")
+                continue
+            seen = set()
+            queue = deque([(start, field.name, [sql, start])])
+            while queue:
+                key, name, path = queue.popleft()
+                if (key, name) in seen:
+                    continue
+                seen.add((key, name))
+                node = nodes[key]
+                kind = get(node, "type")
+                ctx.step = get(node, "name")
+                if key in outputs:
+                    received[key].add(name)
+                    map_output(ctx, key, node, outputs[key], replace(field, name=name), path)
+                if kind == "SelectValues":
+                    names = select_names(node, name)
+                elif key == start or kind in {
+                    "Dummy",
+                    "DBJoin",
+                    "TableOutput",
+                    "InsertUpdate",
+                    "Update",
+                    "Delete",
+                }:
+                    names = [name]
+                else:
+                    ctx.column_warning(key, "步骤字段转换规则未知，追溯在此停止")
+                    continue
+                for target in adjacency[key]:
+                    for output_name in names:
+                        queue.append((target, output_name, [*path, target]))
+
+    for key, names in received.items():
+        node = nodes[key]
+        if get(node, "type") == "TableOutput" and not flag(node, "specify_fields"):
+            continue
+        for mapping in node.xpath("fields/field|lookup/key|lookup/value|key|value"):
+            stream, _ = mapping_names(mapping)
+            if stream.upper() not in names:
+                ctx.column_warning(key, f"输出映射缺少输入字段 {stream}")
+
+
 def parse_xml(ctx: Context, data: bytes):
     parser = etree.XMLParser(resolve_entities=False, load_dtd=False, no_network=True)
     root = etree.fromstring(data, parser)
@@ -168,6 +268,7 @@ def parse_xml(ctx: Context, data: bytes):
     ctx.link(ctx.file_id, "DEFINES", owner, root.sourceline)
     definitions(ctx, root, owner)
     items, inputs, outputs = {}, {}, {}
+    nodes = {}
     for node in root.findall("entries/entry" if job else "step"):
         ctx.step = get(node, "name")
         kind = get(node, "type")
@@ -178,6 +279,7 @@ def parse_xml(ctx: Context, data: bytes):
             "JobEntry" if job else "Step", ctx.step, node.sourceline, ctx.step, copy, plugin=kind
         )
         items[ctx.step, copy] = key
+        nodes[key] = node
         ctx.link(owner, "HAS_ENTRY" if job else "HAS_STEP", key, node.sourceline)
         connection = connection_name(ctx, key, node)
         if job:
@@ -206,3 +308,4 @@ def parse_xml(ctx: Context, data: bytes):
         if enabled:
             adjacency[src].append(dst)
     infer_paths(ctx, adjacency, inputs, outputs)
+    infer_columns(ctx, adjacency, nodes, outputs)

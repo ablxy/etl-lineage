@@ -30,6 +30,8 @@ curl -fsS http://127.0.0.1:8765/health
 docker compose exec -T mcp kettle-ops projects
 docker compose exec -T mcp kettle-ops status --project sample_retail
 docker compose exec -T mcp kettle-ops impact SHOP.ORDERS --project sample_retail
+docker compose exec -T mcp kettle-ops upstream MART.CITY_DAILY.REVENUE --project sample_retail
+docker compose exec -T mcp kettle-ops diagnose nightly-demo.log --project sample_retail
 ```
 
 `/health` 返回 `{"status":"ok"}` 表示服务能读取配置、访问项目目录并通过 Neo4j 连接检查。用 status 确认扫描时间。零售样本的影响分析应命中四张下游表、两个 Job 和一个转换。
@@ -42,7 +44,7 @@ docker compose exec -T mcp kettle-ops impact SHOP.ORDERS --project sample_retail
 
 Codex 客户端运行 `codex mcp add kettle-ops --url http://127.0.0.1:8765/mcp` 后，在新会话查询样本。客户端工具及参数见 [MCP 手册](mcp.md)。
 
-默认三个端口都绑定部署主机的 127.0.0.1。MCP HTTP 接口提供 17 个只读工具，采用本机访问方式，无独立登录。若服务部署在另一台机器，可在客户端使用 SSH 隧道连接，将下面的 user 和 server 换成实际账号和地址。
+默认三个端口都绑定部署主机的 127.0.0.1。MCP HTTP 接口提供 21 个只读工具，采用本机访问方式，无独立登录。若服务部署在另一台机器，可在客户端使用 SSH 隧道连接，将下面的 user 和 server 换成实际账号和地址。
 
 ```bash
 ssh -N -L 8765:127.0.0.1:8765 user@server
@@ -71,6 +73,8 @@ projects:
       ERP: oracle01/ERP
     properties: [kettle.properties]
 ```
+
+已有项目升级时重新运行部署脚本并带上项目名，首次更新自动重建字段关系。可选配置见 [项目模板](../config/projects.example.yaml)。如需开启日志查询，请将日志目录放入只读挂载范围并设置项目的 `log_dir`。启用前确认所有能访问该 MCP 的本机客户端都可查看日志文件名和诊断结果。
 
 挂载使用相同的宿主机和容器绝对路径，以兼容已有图谱中的路径。确保容器用户 UID 10001 可读取 YAML 和项目文件、遍历目录。Docker Desktop 需要共享该目录。只读挂载覆盖目录下的所有文件，请选择专用 ETL 目录。配置中的连接别名只填写库标识，数据库认证由 Compose 传入。
 

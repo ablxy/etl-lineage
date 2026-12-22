@@ -29,6 +29,7 @@ class Node(BaseModel):
         "Step",
         "SQL",
         "Table",
+        "Column",
         "Variable",
         "Connection",
         "Script",
@@ -58,6 +59,10 @@ class Edge(BaseModel):
         "USES_VARIABLE",
         "REFERENCES",
         "FLOWS_TO",
+        "HAS_COLUMN",
+        "READS_COLUMN",
+        "WRITES_COLUMN",
+        "DERIVED_FROM",
     ]
     target: str
     source_file: str

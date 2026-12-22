@@ -1,6 +1,6 @@
 # Kettle Ops · MCP 双容器部署
 
-用 Python 静态分析本地 Pentaho Kettle 项目，通过 Neo4j 保存可追溯的任务依赖和表级血缘。可以从 CLI 独立运行，或将整个仓库作为 [Agent Skill](SKILL.md) 使用。扫描器只读取配置范围内的文件，不启动 Kettle、不连接业务库、不执行项目 SQL 和 Shell。
+用 Python 静态分析本地 Pentaho Kettle 项目，通过 Neo4j 保存可追溯的任务依赖、表级和字段级血缘。可以从 CLI 独立运行，或将整个仓库作为 [Agent Skill](SKILL.md) 使用。扫描器只读取配置范围内的文件，不启动 Kettle、不连接业务库、不执行项目 SQL 和 Shell。
 
 ## 双容器分支
 
@@ -8,7 +8,7 @@
 
 | 服务 | 职责 | 宿主机入口 |
 |---|---|---|
-| mcp | 提供 17 个只读 MCP 工具，容器内 CLI 负责初始化和同步 | `http://127.0.0.1:8765/mcp` |
+| mcp | 提供 21 个只读 MCP 工具，容器内 CLI 负责初始化和同步 | `http://127.0.0.1:8765/mcp` |
 | neo4j | 持久化节点、关系及扫描记录 | [Neo4j Browser](http://127.0.0.1:7474/browser/) 和 `bolt://127.0.0.1:7687` |
 
 ```mermaid
@@ -44,6 +44,46 @@ codex mcp add kettle-ops --url http://127.0.0.1:8765/mcp
 ```
 
 在新会话里可以问「用 kettle-ops 查询 sample_retail 的 SHOP.ORDERS 会影响哪些任务」。其他 MCP 客户端选择 Streamable HTTP 并填写同一 URL。部署地址、端口、真实项目挂载、更新与排错详见 [双容器部署手册](references/docker.md)。
+
+## 从日报收入追到支付金额
+
+升级已有部署时也运行 `./scripts/deploy.sh sample_retail sample_crm sample_faults`。新解析器会在首次更新时重建字段信息，后续继续增量更新。已有自定义项目请把参数换成自己的项目名。
+
+```bash
+docker compose exec -T mcp kettle-ops columns MART.CITY_DAILY --project sample_retail
+docker compose exec -T mcp kettle-ops upstream MART.CITY_DAILY.REVENUE --project sample_retail
+docker compose exec -T mcp kettle-ops impact SHOP.PAYMENTS.AMOUNT --project sample_retail
+docker compose exec -T mcp kettle-ops column-issues --project sample_retail
+```
+
+按数据流方向，零售样本的金额经过以下三跳。每一跳都能查到源文件和行号。
+
+| 来源字段 | 目标字段 | 依据 |
+|---|---|---|
+| SHOP.PAYMENTS.AMOUNT | STG_CN.ORDERS.AMOUNT | [采集转换](samples/retail/trans/load.ktr) 的读取、字段标准化和写订单步骤 |
+| STG_CN.ORDERS.AMOUNT | DW.FACT_SALES.AMOUNT | [销售明细 SQL](samples/retail/sql/fact.sql) |
+| DW.FACT_SALES.AMOUNT | MART.CITY_DAILY.REVENUE | [日报 SQL](samples/retail/sql/daily.sql) 的 `SUM(amount)` |
+
+在 [Neo4j Browser](http://127.0.0.1:7474/browser/) 中用 `neo4j` 和本地 `.env` 中的密码登录，执行下面的查询可查看图形。图中箭头从目标列指向来源列。
+
+```cypher
+MATCH p = (:Column {project: 'sample_retail', name: 'MART.CITY_DAILY.REVENUE'})
+          -[:DERIVED_FROM*1..5]->(:Column)
+RETURN p
+```
+
+通过 MCP 查询时，可直接问「用 kettle-ops 追溯 sample_retail 的 MART.CITY_DAILY.REVENUE，列出每一步的表达式、文件和行号」。也可直接调用 `kettle_upstream`，传入 `{"project":"sample_retail","table":"MART.CITY_DAILY.REVENUE"}`。
+
+`usage` 可查看只用于过滤、关联、匹配的字段。字段来源不明确时先检查 `column-issues` 和 `errors`。跨库同名字段用 `columns` 或 `search` 返回的 UID 查询。详见 [字段追溯范围](references/impact-analysis.md)。
+
+## 定位日志中的失败步骤
+
+```bash
+docker compose exec -T mcp kettle-ops logs --project sample_retail
+docker compose exec -T mcp kettle-ops diagnose nightly-demo.log --project sample_retail
+```
+
+[合成日志](samples/retail/logs/nightly-demo.log) 第 3 行报告写入失败，第 4 行包含重复键异常。首条结果指向 `trans/load.ktr` 的「写订单」。日志按需读取，默认关闭，在项目中配置 `log_dir` 后启用。见 [日志格式与诊断范围](references/troubleshooting.md)。
 
 ## 本地 Python 开发示例
 
@@ -98,6 +138,10 @@ codex mcp add kettle-ops -- "$PWD/.venv/bin/kettle-ops-mcp" --config "$PWD/sampl
       ERP_REPORT: oracle01/ERP
     properties:
       - /data/etl/config/kettle.properties
+    # 以下为可选配置，列顺序须与实际表结构一致
+    table_columns:
+      "oracle01/ERP:ERP.T_ORDER": [ID, AMOUNT, CREATED_AT]
+    log_dir: logs
 ```
 
 - dialect 采用 SQLGlot 方言名。SQL、Shell 和 properties 默认按 utf-8-sig 解码，可通过 encoding 调整。XML 使用自身编码声明。
@@ -119,7 +163,7 @@ codex mcp add kettle-ops -- "$PWD/.venv/bin/kettle-ops-mcp" --config "$PWD/sampl
 
 支持 KJB 调用和分支、[常见 KTR 步骤](references/kettle-format.md)、多语句 SQL、静态变量、文件引用和基础巡检。SQL 支持 SELECT、INSERT SELECT、CTAS、UPDATE、DELETE、MERGE、TRUNCATE、JOIN、CTE 和子查询。同一语句或启用的 HOP 路径产生可追溯的推导关系。对同一输入输出步骤保留一条最短路径。
 
-首版按大写表名匹配，需人工复核大小写敏感标识符、默认 schema、同义词和调用参数覆盖。暂未实现完整 Java properties 转义、动态 SQL 执行、字段级血缘或生产日志接入。复杂查询和更新在内存中处理单个项目图，大项目部署前应按实际规模评估内存与耗时。
+表名和字段名统一转为大写匹配，需人工复核大小写敏感标识符、默认 schema、同义词和调用参数覆盖。完整 Java properties 转义、动态 SQL 执行、远程日志采集和自动重跑尚未覆盖。复杂查询和更新在内存中处理单个项目图，大项目部署前应按实际规模评估内存与耗时。
 
 ## 开发验证
 

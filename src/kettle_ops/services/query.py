@@ -30,10 +30,15 @@ class Query:
         attrs = dict(e.attrs)
         if "via" in attrs:
             attrs["via"] = [self.nodes[x].name for x in attrs["via"]]
+        source, target = e.source, e.target
+        if e.relation == "DERIVED_FROM":
+            # Present both table and column evidence in data-flow order.
+            source, target = target, source
+            attrs.update(source_uid=source, target_uid=target)
         return dict(
             relation=e.relation,
-            source=self.nodes[e.source].name,
-            target=self.nodes[e.target].name,
+            source=self.nodes[source].name,
+            target=self.nodes[target].name,
             file=e.source_file,
             step=e.step_name,
             line=e.line_number,
@@ -49,7 +54,7 @@ class Query:
         matches = exact or [n for n in candidates if n.name.casefold() == value.casefold()]
         if not matches:
             self.warnings.append(f"未找到匹配的 {kind}")
-        if len(matches) > 1 and kind in {"File", "Table"}:
+        if len(matches) > 1 and kind in {"File", "Table", "Column"}:
             raise ConfigError(
                 "匹配多个对象，请指定相对路径或 UID。候选为 "
                 + ", ".join(n.uid for n in matches[:10])
@@ -108,12 +113,44 @@ class Query:
             for k, e, d in self.walk(roots, calls, cmd == "callers", files=True)
         ]
 
+    def column_warnings(self):
+        meta = self.nodes[uid("Project", self.project)].attrs
+        if "columns" not in meta:
+            self.warnings.append("旧快照缺少字段信息，请执行 update")
+        elif count := meta.get("column_issue_count"):
+            self.warnings.append(f"项目有 {count} 处字段追溯缺口，详见 column-issues")
+
+    def columns(self, value):
+        self.column_warnings()
+        tables = self.find("Table", value)
+        return [
+            n.model_dump()
+            for n in sorted(self.nodes.values(), key=lambda n: n.uid)
+            if n.kind == "Column" and n.attrs["table_uid"] in tables
+        ]
+
     def lineage(self, cmd, value):
-        roots = self.find("Table", value)
+        is_table = any(
+            n.kind == "Table" and (n.name.casefold() == value.casefold() or n.uid == value)
+            for n in self.nodes.values()
+        )
+        column = not is_table and (
+            value.startswith("column:")
+            or any(
+                (n.kind == "Column" and n.name.casefold() == value.casefold())
+                or (n.kind == "Table" and n.name.casefold() == value.rpartition(".")[0].casefold())
+                for n in self.nodes.values()
+            )
+        )
+        if column or not is_table:
+            self.column_warnings()
+        roots = self.find("Column" if column else "Table", value)
         reached = set(roots)
         flows = []
         if cmd != "usage":
-            for k, e, level in self.walk(roots, self.by_type["FLOWS_TO"], cmd == "upstream"):
+            relation = "DERIVED_FROM" if column else "FLOWS_TO"
+            reverse = (cmd == "upstream") != column
+            for k, e, level in self.walk(roots, self.by_type[relation], reverse):
                 reached.add(k)
                 flows.append(self.evidence(e, depth=level, uid=k))
         if cmd in {"upstream", "downstream"}:
@@ -121,7 +158,8 @@ class Query:
         used = set()
         sqls = set()
         usage = []
-        for rel in ("READS", "WRITES"):
+        access = ("READS_COLUMN", "WRITES_COLUMN") if column else ("READS", "WRITES")
+        for rel in access:
             for e in self.by_type[rel]:
                 if e.target not in reached:
                     continue
@@ -136,8 +174,12 @@ class Query:
             used.add(key)
             tasks.append(self.evidence(e, depth=level))
         paths = [self.nodes[key].file.lower() for key in used]
+        affected_tables = reached - roots
+        if column:
+            self.summary["affected_columns"] = len(reached - roots)
+            affected_tables = {self.nodes[k].attrs["table_uid"] for k in reached - roots}
         self.summary.update(
-            affected_tables=len(reached - roots),
+            affected_tables=len(affected_tables),
             affected_sqls=len(sqls),
             affected_jobs=sum(p.endswith(".kjb") for p in paths),
             affected_ktrs=sum(p.endswith(".ktr") for p in paths),
@@ -192,6 +234,21 @@ class Query:
                 i.model_dump()
                 for i in self.g.issues
                 if cmd == "errors" or i.status in {"unresolved", "dynamic", "partial"}
+            ]
+        if cmd == "columns":
+            return self.columns(value)
+        if cmd == "column-issues":
+            self.column_warnings()
+            return [
+                {
+                    "file": n.file,
+                    "line": n.line,
+                    "step": n.attrs.get("step", n.name),
+                    "status": "stale" if n.status == "stale" else "partial",
+                    "detail": reason,
+                }
+                for n in sorted(self.nodes.values(), key=lambda n: (n.file, n.line, n.uid))
+                for reason in n.attrs.get("column_warnings", [])
             ]
         if cmd == "search":
             return [

@@ -11,3 +11,9 @@ projects:
     databases:
       ERP: oracle01/ERP
       ERP_REPORT: oracle01/ERP
+    # Optional ordered schemas for SELECT * or INSERT without a column list.
+    # table_columns:
+    #   "oracle01/ERP:ERP.T_ORDER": [ID, AMOUNT]
+    #   ODS.T_ORDER: [ORDER_ID]
+    # Optional directory relative to root. Exposes log names and diagnostics to MCP clients.
+    # log_dir: logs

@@ -58,7 +58,15 @@ def load(tx, project, command="scan"):
         if props["kind"] == "File":
             graph.issues.extend(Issue.model_validate_json(i) for i in props.pop("issues", []))
         graph.add(unpack(Node, props))
-    if command not in {"status", "search", "errors", "unresolved"}:
+    if command not in {
+        "diagnose",
+        "status",
+        "search",
+        "errors",
+        "unresolved",
+        "columns",
+        "column-issues",
+    }:
         for row in tx.run(
             """MATCH (:KettleEntity {project:$p})-[r {project:$p}]->(:KettleEntity {project:$p})
                RETURN properties(r) AS props""",

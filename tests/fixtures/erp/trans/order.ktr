@@ -22,6 +22,6 @@
     <sql>SELECT id FROM ERP.CUSTOMER</sql>
   </step>
   <step><name>写入客户</name><type>InsertUpdate</type><connection>ERP</connection>
-    <lookup><schema>ODS</schema><table>CUSTOMER</table><key><name>ID</name><field>id</field></key></lookup>
+    <lookup><schema>ODS</schema><table>CUSTOMER</table><key><name>ID</name><field>id</field></key><value><name>ID</name><rename>id</rename><update>N</update></value></lookup>
   </step>
 </transformation>

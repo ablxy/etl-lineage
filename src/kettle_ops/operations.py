@@ -11,6 +11,7 @@ from . import config
 from .graph import repository
 from .models import uid
 from .scanner import build
+from .services.logs import diagnose, list_logs
 from .services.query import Query
 
 
@@ -43,16 +44,21 @@ def execute(
         if depth > settings.analysis.max_depth:
             raise config.ConfigError(f"--depth 超出最大深度 {settings.analysis.max_depth}")
         limit = limit or settings.analysis.default_limit
-        if cmd == "projects":
-            projects = [
-                {"name": p.name, "environment": p.environment, "dialect": p.dialect}
-                for p in settings.projects
-            ]
+        if cmd in {"projects", "logs"}:
+            if cmd == "projects":
+                rows = [
+                    {"name": p.name, "environment": p.environment, "dialect": p.dialect}
+                    for p in settings.projects
+                ]
+            else:
+                p = settings.select(project)
+                result["project"] = p.name
+                rows = list_logs(p)
             result.update(
                 success=True,
-                results=projects[:limit],
-                summary={"total": len(projects)},
-                truncated=len(projects) > limit,
+                results=rows[:limit],
+                summary={"total": len(rows)},
+                truncated=len(rows) > limit,
             )
             return result
         db = settings.neo4j
@@ -84,6 +90,9 @@ def execute(
                 meta = graph.nodes[uid("Project", p.name)].attrs
                 if meta["root"] != str(p.root) or meta["environment"] != p.environment:
                     raise config.ConfigError("图谱的根目录或环境与配置不一致，请核对项目并更新")
+                if cmd == "diagnose":
+                    result.update(success=True, **diagnose(p, graph, value, limit))
+                    return result
                 service = Query(graph, p.name, depth)
                 rows = service.run("status" if cmd in {"scan", "update"} else cmd, value)
                 result.update(

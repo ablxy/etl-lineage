@@ -1,6 +1,6 @@
 [project]
 name = "kettle-ops-skill"
-version = "0.5.0"
+version = "0.8.0"
 description = "Static Kettle dependency and lineage analysis for operations agents"
 requires-python = ">=3.12,<3.13"
 dependencies = [

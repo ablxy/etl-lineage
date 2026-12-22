@@ -1,0 +1,6 @@
+2026/12/21 02:00:00 - 门店夜间结算 - Start of job execution
+2026/12/21 02:00:02 - 读取已支付订单.0 - Finished processing (I=1200, O=0, R=0, W=1200, U=0, E=0)
+2026/12/21 02:00:03 - 写订单.0 - ERROR (version 9.4) : Error inserting batch
+Caused by: org.postgresql.util.PSQLException: ERROR: duplicate key value violates unique constraint
+2026/12/21 02:00:04 - 写订单.0 - Finished processing (I=0, O=0, R=500, W=0, U=0, E=1)
+2026/12/21 02:00:05 - 门店夜间结算 - ERROR : Job failed

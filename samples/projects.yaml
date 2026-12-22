@@ -1,6 +1,7 @@
 projects:
   - name: sample_retail
     root: retail
+    log_dir: logs
     environment: demo
     dialect: postgres
     default_connection: WAREHOUSE

@@ -57,6 +57,7 @@
     <lookup>
       <schema>${STAGE}</schema><table>refunds</table>
       <key><name>refund_id</name><field>refund_id</field><condition>=</condition></key>
+      <value><name>refund_id</name><rename>refund_id</rename><update>N</update></value>
       <value><name>amount</name><rename>amount</rename><update>Y</update></value>
     </lookup>
   </step>

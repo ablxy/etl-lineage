@@ -15,6 +15,9 @@
 | 查文件直接引用方 | `references report.sql` |
 | 查直接读写和间接影响 | `usage ERP.T_ORDER`、`impact ERP.T_ORDER` |
 | 查来源与去向 | `upstream ADS.ORDER_REPORT`、`downstream ERP.T_ORDER` |
+| 列出已识别的列与字段推导缺口 | `columns ODS.T_ORDER`、`column-issues` |
+| 追溯字段、评估字段变更 | `upstream ADS.ORDER_REPORT.ORDER_ID`、`impact ERP.T_ORDER.ID` |
+| 列出日志、诊断失败步骤（需配置 log_dir） | `logs`、`diagnose nightly-demo.log` |
 | 查变量或连接的使用位置 | `variable DB_HOST`、`connection ERP` |
 | 查疑似孤立任务、循环调用 | `inspect orphans`、`inspect cycles` |
 | 查不同文件写同表、失效路径 | `inspect multiple-writers`、`inspect broken-references` |
