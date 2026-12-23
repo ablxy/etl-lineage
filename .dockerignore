@@ -6,3 +6,5 @@
 !src/kettle_ops/**/*.py
 !cypher/
 !cypher/init.cypher
+!scripts/
+!scripts/container-start.sh

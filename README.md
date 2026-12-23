@@ -1,35 +1,37 @@
-# Kettle Ops · MCP 双容器部署
+# Kettle Ops · MCP 与 Neo4j 单容器部署
 
 用 Python 静态分析本地 Pentaho Kettle 项目，通过 Neo4j 保存可追溯的任务依赖、表级和字段级血缘。可以从 CLI 独立运行，或将整个仓库作为 [Agent Skill](SKILL.md) 使用。扫描器只读取配置范围内的文件，不启动 Kettle、不连接业务库、不执行项目 SQL 和 Shell。
 
-## 双容器分支
+## 单容器部署
 
-`feature/kettle-ops-mcp-two-containers` 从 `feature/kettle-ops-mcp` 切出。Docker Compose 管理两个常驻服务，宿主机只需 Docker Compose v2、POSIX Shell 和 OpenSSL。MCP 容器内已安装 Python 和扫描 CLI。
+`main` 只启动一个名为 `mcp` 的 Compose 服务，容器内运行 Neo4j 5.26、MCP HTTP 服务和扫描 CLI。宿主机需要 Docker、Compose v2、POSIX Shell 和 OpenSSL。需要独立管理数据库时，可继续使用 [双容器分支](https://github.com/ablxy/etl-lineage/tree/feature/kettle-ops-mcp-two-containers)。
 
-| 服务 | 职责 | 宿主机入口 |
+| 容器内组件 | 职责 | 宿主机入口 |
 |---|---|---|
-| mcp | 提供 21 个只读 MCP 工具，容器内 CLI 负责初始化和同步 | `http://127.0.0.1:8765/mcp` |
-| neo4j | 持久化节点、关系及扫描记录 | [Neo4j Browser](http://127.0.0.1:7474/browser/) 和 `bolt://127.0.0.1:7687` |
+| MCP | 提供 21 个只读工具，CLI 负责扫描和同步 | `http://127.0.0.1:8765/mcp` |
+| Neo4j | 持久化节点、关系及扫描记录 | [Neo4j Browser](http://127.0.0.1:7474/browser/) 和 `bolt://127.0.0.1:7687` |
 
 ```mermaid
 flowchart LR
     Agent[MCP 客户端] -->|Streamable HTTP| MCP
     Files[Kettle 项目目录] -->|只读挂载| MCP
-    subgraph Docker Compose
-        MCP[mcp · Python 服务与 CLI] -->|bolt://neo4j:7687| DB[(neo4j)]
+    subgraph mcp [单个 Docker 容器]
+        MCP[Python 服务与 CLI] -->|bolt://127.0.0.1:7687| DB[(Neo4j)]
     end
     DB --> Volume[(kettle-ops_data)]
 ```
 
+**已有双容器部署**请先按 [迁移步骤](references/docker.md#从双容器迁移) 停止旧实例，保留原数据卷和 `.env`。两个数据库进程不能同时使用同一数据目录。
+
 ### 从零启动
 
 ```bash
-git clone -b feature/kettle-ops-mcp-two-containers https://github.com/ablxy/etl-lineage.git
+git clone -b main https://github.com/ablxy/etl-lineage.git
 cd etl-lineage
 ./scripts/deploy.sh sample_retail sample_crm sample_faults
 ```
 
-已有此分支的本地仓库可直接运行最后一行。脚本在首次部署时生成随机数据库密码并保存到 `.env`，构建 MCP 镜像，等待两个服务健康，创建图谱约束，再依次同步命令行指定的项目。重复执行时复用已有密码和数据卷。故障样本有意包含两个损坏文件，预期报告 11 个异常或不确定项。
+已有此分支的本地仓库可直接运行最后一行。脚本在首次部署时生成随机数据库密码并保存到 `.env`，构建镜像并启动容器。容器会等待 Neo4j 可连接并创建图谱约束，随后启动 MCP 服务。健康检查通过后，脚本依次同步命令行指定的项目。重复执行时复用已有密码和数据卷。故障样本有意包含两个损坏文件，预期报告 11 个异常或不确定项。
 
 ```bash
 docker compose ps
@@ -37,13 +39,13 @@ curl -fsS http://127.0.0.1:8765/health
 docker compose exec -T mcp kettle-ops downstream SHOP.ORDERS --project sample_retail
 ```
 
-两个服务应显示 healthy，健康检查应返回 `{"status":"ok"}`。订单查询应列出 4 张下游表。用 Codex 接入正在运行的 MCP 容器时执行以下命令。
+应只看到一个状态为 healthy 的 mcp 容器，健康检查应返回 `{"status":"ok"}`。订单查询应列出 4 张下游表。用 Codex 接入正在运行的 MCP 容器时执行以下命令。
 
 ```bash
 codex mcp add kettle-ops --url http://127.0.0.1:8765/mcp
 ```
 
-在新会话里可以问「用 kettle-ops 查询 sample_retail 的 SHOP.ORDERS 会影响哪些任务」。其他 MCP 客户端选择 Streamable HTTP 并填写同一 URL。部署地址、端口、真实项目挂载、更新与排错详见 [双容器部署手册](references/docker.md)。
+在新会话里可以问「用 kettle-ops 查询 sample_retail 的 SHOP.ORDERS 会影响哪些任务」。其他 MCP 客户端选择 Streamable HTTP 并填写同一 URL。部署地址、端口、真实项目挂载、更新与排错详见 [单容器部署手册](references/docker.md)。
 
 ## 从日报收入追到支付金额
 
@@ -92,7 +94,7 @@ docker compose exec -T mcp kettle-ops diagnose nightly-demo.log --project sample
 ```bash
 uv sync --locked
 uv run --locked python scripts/bootstrap.py
-docker compose up -d --wait neo4j
+docker compose up -d --build --wait --wait-timeout 150
 uv run --locked kettle-ops doctor
 uv run --locked kettle-ops init
 uv run --locked kettle-ops scan --project erp
@@ -173,6 +175,8 @@ uv run --locked ruff check .
 uv run --locked ruff format --check .
 # 仅用于本地测试数据库。使用随机项目名，结束后清理该测试项目。
 KETTLE_TEST_NEO4J=1 uv run --locked pytest -q
+# 独立临时数据卷和随机本机端口，验证容器重建后能查到原有血缘
+./scripts/test-single-container.sh
 ```
 
 核心代码在 src/kettle_ops。新增 KTR 步骤时在 parsers/kettle.py 中注册处理函数，返回输入来源和写入目标，再添加独立数据流与禁用连线测试。

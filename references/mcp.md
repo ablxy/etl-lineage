@@ -2,9 +2,9 @@
 
 服务入口为 `kettle-ops-mcp`。默认 stdio，由客户端按需启动，提供 21 个只读工具。MCP 和 CLI 使用同一套项目配置、Neo4j 快照和查询逻辑。
 
-## 接入双容器部署
+## 接入单容器部署
 
-按 [双容器部署手册](docker.md) 启动服务后，在客户端选择 Streamable HTTP，地址为 `http://127.0.0.1:8765/mcp`。Codex 注册命令为 `codex mcp add kettle-ops --url http://127.0.0.1:8765/mcp`。维护时执行 `docker compose exec -T mcp kettle-ops update --project sample_retail`。
+按 [单容器部署手册](docker.md) 启动服务后，在客户端选择 Streamable HTTP，地址为 `http://127.0.0.1:8765/mcp`。Codex 注册命令为 `codex mcp add kettle-ops --url http://127.0.0.1:8765/mcp`。维护时执行 `docker compose exec -T mcp kettle-ops update --project sample_retail`。
 
 ## 用 Codex 启动本地 stdio 服务
 

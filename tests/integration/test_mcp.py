@@ -87,8 +87,8 @@ def test_streamable_http():
 
 @pytest.mark.parametrize(("ready", "status"), [(False, 503), (True, 200)])
 def test_container_config_and_health(monkeypatch, ready, status):
-    monkeypatch.setenv("KETTLE_NEO4J_URI", "bolt://neo4j:7687")
-    assert load(SAMPLES).neo4j.uri == "bolt://neo4j:7687"
+    monkeypatch.setenv("KETTLE_NEO4J_URI", "bolt://127.0.0.1:17687")
+    assert load(SAMPLES).neo4j.uri == "bolt://127.0.0.1:17687"
 
     def doctor(cmd, *, path):
         assert cmd == "doctor" and path == SAMPLES
