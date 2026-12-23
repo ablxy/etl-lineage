@@ -1,6 +1,8 @@
 """Resolve SQL projections by scope and position without querying business databases."""
 
 from dataclasses import dataclass, replace
+from dataclasses import field as dataclass_field
+from pathlib import Path
 
 from sqlglot import exp
 from sqlglot.optimizer.scope import Scope, traverse_scope
@@ -14,6 +16,24 @@ class Field:
     sources: frozenset[str]
     expression: str
     line: int
+    unnested: bool = False
+    traces: dict[str, tuple[str, ...]] = dataclass_field(default_factory=dict)
+
+
+def trace_fields(refs, expression, line):
+    # Keep each source's own conversion steps through nested SELECTs and UNION.
+    # A single combined path would attribute both branches to every source.
+    result = {}
+    for ref in refs:
+        if ref is None:
+            continue
+        for key in ref.sources:
+            steps = result.setdefault(key, {})
+            steps.update(dict.fromkeys(ref.traces.get(key, ())))
+    if expression:
+        for steps in result.values():
+            steps[f"{line} · {expression}" if line else expression] = None
+    return {key: tuple(steps) for key, steps in result.items()}
 
 
 def render(expression):
@@ -40,16 +60,24 @@ def render(expression):
     return expression.transform(mask).sql(comments=False)[:500]
 
 
-def write_field(ctx, owner, table, name, field, line, via):
+def write_field(ctx, owner, table, name, field, line, via, *, inferred=False):
     if not name or "__KETTLE_VAR_" in name.upper():
         ctx.column_warning(owner, "目标列名无法确定")
         return
     target = ctx.column(table, name, line)
     attrs = {"expression": field.expression, "via": via, "source_line": field.line}
-    ctx.link(owner, "WRITES_COLUMN", target, line, **attrs)
+    ctx.link(owner, "WRITES_COLUMN", target, line, "inferred" if inferred else "resolved", **attrs)
     for source in sorted(field.sources):
-        if target != source:
-            ctx.link(target, "DERIVED_FROM", source, line, "inferred", **attrs)
+        ctx.link(
+            target,
+            "DERIVED_FROM",
+            source,
+            line,
+            "inferred",
+            self_reference=target == source,
+            transformations=list(field.traces.get(source, ())),
+            **attrs,
+        )
 
 
 class SQLColumns:
@@ -73,7 +101,13 @@ class SQLColumns:
     def physical(self, table, name, line, role):
         key = self.ctx.column(table, name, line)
         self.ctx.link(self.sql, "READS_COLUMN", key, line, role=role)
-        return Field(name, frozenset([key]), name, line)
+        return Field(
+            name,
+            frozenset([key]),
+            name,
+            line,
+            traces={key: (f"{line} · {self.ctx.graph.nodes[key].name}",)},
+        )
 
     def resolve(self, col, sources, role):
         name = col.name.upper()
@@ -92,6 +126,13 @@ class SQLColumns:
                 candidates.append(None)
             else:
                 candidates.extend(f for f in src if f.name == name)
+        # An explicit lateral alias identifies the generated column even when
+        # the input table has no catalog. A known conflicting column stays ambiguous.
+        if any(isinstance(c, Field) and c.unnested for c in candidates):
+            candidates = [c for c in candidates if not isinstance(c, str) or self.ctx.schema(c)]
+        if candidates == [None] and self.ctx.graph.nodes[self.sql].attrs.get("analysis_notes"):
+            self.warn(f"无法展开来源 {col.table or '动态子查询'} 的字段")
+            return None
         if len(candidates) != 1 or candidates[0] is None:
             self.warn(f"字段 {name} 的来源缺失或不唯一")
             return None
@@ -112,7 +153,8 @@ class SQLColumns:
         calculation = render(expr)
         if isinstance(expr, exp.Column) and refs and refs[0]:
             calculation = refs[0].expression
-        return Field(name, origins, calculation, line)
+        step = "" if isinstance(expr, exp.Column) else calculation
+        return Field(name, origins, calculation, line, traces=trace_fields(refs, step, line))
 
     def expand(self, star, sources):
         selected = (
@@ -139,28 +181,58 @@ class SQLColumns:
                 fields.extend(src)
         return fields
 
-    def select(self, scope):
-        sources = {}
-        for alias, (_, src) in scope.selected_sources.items():
-            sources[alias.upper()] = (
-                self.projections.get(id(src.expression))
-                if isinstance(src, Scope)
-                else self.table_ids.get(id(src))
+    def source(self, src):
+        if isinstance(src, Scope):
+            return self.projections.get(id(src.expression))
+        return self.table_ids.get(id(src))
+
+    def unnest(self, scope):
+        node = scope.expression
+        sources = {
+            k.upper(): self.source(src)
+            for k, src in scope.sources.items()
+            if k not in scope.cte_sources
+        }
+        names = scope.outer_columns or [node.alias or "unnest"]
+        if len(node.expressions) != len(names) or node.args.get("offset"):
+            self.warn("UNNEST 输出列数量或偏移列需人工核对")
+            return None
+        fields = []
+        for name, expr in zip(names, node.expressions, strict=True):
+            field = self.expression(expr, name.upper(), sources)
+            calculation = f"UNNEST({field.expression})"
+            fields.append(
+                replace(
+                    field,
+                    unnested=True,
+                    expression=calculation,
+                    traces=trace_fields([field], calculation, field.line),
+                )
             )
+        return fields
+
+    def select(self, scope):
+        sources = {
+            alias.upper(): self.source(src) for alias, (_, src) in scope.selected_sources.items()
+        }
         # Preserve predicate reads even when SELECT * has no schema.
         aliases = {p.alias.upper() for p in scope.expression.selects if p.alias}
         for col in scope.columns:
             if col.find_ancestor(exp.Select) is not scope.expression:
                 continue
-            clause = col.find_ancestor(exp.Where, exp.Join, exp.Group, exp.Having, exp.Order)
+            clause = col.find_ancestor(
+                exp.Where, exp.Join, exp.Group, exp.Having, exp.Order, exp.Qualify
+            )
             if not clause or clause.find_ancestor(exp.Select) is not scope.expression:
                 continue
             if col.find_ancestor(exp.Window):
+                if col.find_ancestor(exp.Qualify):
+                    self.resolve(col, sources, "qualify")
                 continue
             if (
                 not col.table
                 and col.name.upper() in aliases
-                and isinstance(clause, (exp.Group, exp.Having, exp.Order))
+                and isinstance(clause, (exp.Group, exp.Having, exp.Order, exp.Qualify))
             ):
                 continue
             self.resolve(col, sources, clause.key)
@@ -195,6 +267,8 @@ class SQLColumns:
             node = scope.expression
             if isinstance(node, exp.Select):
                 fields = self.select(scope)
+            elif isinstance(node, exp.Unnest):
+                fields = self.unnest(scope)
             elif isinstance(node, exp.Union) and not node.args.get("by_name"):
                 left = self.projections.get(id(node.left.unnest()))
                 right = self.projections.get(id(node.right.unnest()))
@@ -202,7 +276,17 @@ class SQLColumns:
                     self.warn("UNION 各分支的字段无法按位置对齐")
                     continue
                 fields = [
-                    replace(a, sources=a.sources | b.sources, expression="UNION")
+                    replace(
+                        a,
+                        sources=a.sources | b.sources,
+                        expression="UNION",
+                        unnested=False,
+                        traces=trace_fields(
+                            [a, b],
+                            "UNION ALL" if node.args.get("distinct") is False else "UNION",
+                            None,
+                        ),
+                    )
                     for a, b in zip(left, right, strict=True)
                 ]
             else:
@@ -211,6 +295,20 @@ class SQLColumns:
                 for i, alias in enumerate(scope.outer_columns[: len(fields)]):
                     fields[i] = replace(fields[i], name=alias.upper())
                 self.projections[id(node)] = fields
+
+    def dataset(self, stmt, index, number):
+        name = "DATASET." + Path(self.ctx.path).stem.upper()
+        if index != 1:
+            name += f"_{index}"
+        target = self.ctx.node("Dataset", name, number, str(index))
+        self.ctx.link(self.sql, "PRODUCES", target, number)
+        fields = self.projections.get(id(stmt.unnest()))
+        if fields is None:
+            self.warn("无法确定数据集输出列")
+        else:
+            for field in fields:
+                write_field(self.ctx, self.sql, target, field.name, field, field.line, [self.sql])
+        return target
 
     def mutations(self, stmt, target):
         sources = {stmt.this.alias_or_name.upper(): target}
@@ -293,6 +391,7 @@ class SQLColumns:
         if isinstance(stmt, exp.Create) and not isinstance(stmt.this, exp.Schema):
             names = [f.name for f in fields]
         if not names or len(names) != len(fields):
+            self.ctx.graph.nodes[self.sql].attrs["projected_columns"] = [f.name for f in fields]
             self.warn("写入列缺失或数量不一致，请提供目标列清单或 table_columns")
             return
         for name, field in zip(names, fields, strict=True):

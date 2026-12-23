@@ -23,3 +23,9 @@
 关系包含 source_file、step_name、line_number、resolution_status 和 evidence_type。CLI 简写为 file、step、line、status 和 evidence。static_parse 对应直接证据，inferred 对应同一 SQL 语句或连通步骤推导。via 保存证据节点 UID，CLI 展示其名称。
 
 resolved 表示静态解析成功。partial 表示覆盖不完整，unresolved 表示缺少可确定的目标，dynamic 表示依赖运行时值。failed 表示从未成功解析。stale 是上次成功解析的结果，行号可能对应旧文件。源文件解析异常详见 errors。
+
+## 数据集与推导依据
+
+Dataset 表示文件输入或独立 SQL 的查询结果，通过 HAS_COLUMN 关联 Column。输入步骤使用 READS 关联 Dataset，独立 SQL 使用 PRODUCES 关联 Dataset。项目启用 `sql_datasets: true` 时，独立查询的输出可按 `DATASET.文件主名.字段名` 查询。文件内的后续查询加语句序号后缀。数据集和物理表独立计数。SETS_VARIABLE 表示变量赋值，动态脚本不保存变量值。
+
+字段关系的 transformations 按来源记录中间计算和行号。self_reference 表示读取与写入同一列，例如回读前一批快照。analysis_notes 列出语法兼容、静态恢复和模板推断的限制。模板只看 #if 的第一个分支和一次 #repeat，@Link、动态表名、排序参数不执行，相关缺口见 errors 和 column-issues。对于省略写入列且缺少表结构的 INSERT，projected_columns 提供查询输出名供核对，不能据此确定目标列的物理顺序。

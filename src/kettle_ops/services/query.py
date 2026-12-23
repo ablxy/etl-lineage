@@ -10,6 +10,11 @@ class Query:
         self.g = graph
         self.nodes = graph.nodes
         self.files = graph.files()
+        self.file_notes = {
+            n.file: n.attrs["analysis_notes"]
+            for n in graph.nodes.values()
+            if n.kind == "Transformation" and n.attrs.get("analysis_notes")
+        }
         self.project = project
         self.depth = depth
         self.by_type = defaultdict(list)
@@ -28,6 +33,14 @@ class Query:
 
     def evidence(self, e, **extra):
         attrs = dict(e.attrs)
+        notes = list(self.file_notes.get(e.source_file, []))
+        for key in [e.source, e.target, *attrs.get("via", [])]:
+            node = self.nodes[key]
+            notes.extend(node.attrs.get("analysis_notes", []))
+            if path := node.attrs.get("repository_path"):
+                attrs["repository_path"] = path
+        if notes:
+            attrs["analysis_notes"] = list(dict.fromkeys(notes))
         if "via" in attrs:
             attrs["via"] = [self.nodes[x].name for x in attrs["via"]]
         source, target = e.source, e.target
@@ -49,7 +62,8 @@ class Query:
         )
 
     def find(self, kind, value):
-        candidates = [n for n in self.nodes.values() if n.kind == kind]
+        kinds = {"Table", "Dataset"} if kind == "Table" else {kind}
+        candidates = [n for n in self.nodes.values() if n.kind in kinds]
         exact = [n for n in candidates if n.uid == value or (kind == "File" and n.file == value)]
         matches = exact or [n for n in candidates if n.name.casefold() == value.casefold()]
         if not matches:
@@ -131,14 +145,18 @@ class Query:
 
     def lineage(self, cmd, value):
         is_table = any(
-            n.kind == "Table" and (n.name.casefold() == value.casefold() or n.uid == value)
+            n.kind in {"Table", "Dataset"}
+            and (n.name.casefold() == value.casefold() or n.uid == value)
             for n in self.nodes.values()
         )
         column = not is_table and (
             value.startswith("column:")
             or any(
                 (n.kind == "Column" and n.name.casefold() == value.casefold())
-                or (n.kind == "Table" and n.name.casefold() == value.rpartition(".")[0].casefold())
+                or (
+                    n.kind in {"Table", "Dataset"}
+                    and n.name.casefold() == value.rpartition(".")[0].casefold()
+                )
                 for n in self.nodes.values()
             )
         )
@@ -158,7 +176,7 @@ class Query:
         used = set()
         sqls = set()
         usage = []
-        access = ("READS_COLUMN", "WRITES_COLUMN") if column else ("READS", "WRITES")
+        access = ("READS_COLUMN", "WRITES_COLUMN") if column else ("READS", "WRITES", "PRODUCES")
         for rel in access:
             for e in self.by_type[rel]:
                 if e.target not in reached:
@@ -178,6 +196,10 @@ class Query:
         if column:
             self.summary["affected_columns"] = len(reached - roots)
             affected_tables = {self.nodes[k].attrs["table_uid"] for k in reached - roots}
+        datasets = {k for k in affected_tables if self.nodes[k].kind == "Dataset"}
+        if datasets:
+            self.summary["affected_datasets"] = len(datasets)
+            affected_tables -= datasets
         self.summary.update(
             affected_tables=len(affected_tables),
             affected_sqls=len(sqls),
@@ -246,6 +268,11 @@ class Query:
                     "step": n.attrs.get("step", n.name),
                     "status": "stale" if n.status == "stale" else "partial",
                     "detail": reason,
+                    **(
+                        {"projected_columns": n.attrs["projected_columns"]}
+                        if "projected_columns" in n.attrs
+                        else {}
+                    ),
                 }
                 for n in sorted(self.nodes.values(), key=lambda n: (n.file, n.line, n.uid))
                 for reason in n.attrs.get("column_warnings", [])
@@ -258,9 +285,10 @@ class Query:
             ]
         if cmd in {"variable", "connection"}:
             roots = self.find(cmd.title(), value)
-            return [
-                self.evidence(e) for e in self.by_type["USES_" + cmd.upper()] if e.target in roots
-            ]
+            edges = self.by_type["USES_" + cmd.upper()]
+            if cmd == "variable":
+                edges = edges + self.by_type["SETS_VARIABLE"]
+            return [self.evidence(e) for e in edges if e.target in roots]
         if cmd in {"flow", "callers", "dependencies", "references"}:
             return self.tasks(cmd, value)
         if cmd == "inspect":

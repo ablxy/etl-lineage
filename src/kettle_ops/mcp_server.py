@@ -17,7 +17,9 @@ from starlette.responses import JSONResponse
 from .operations import execute
 
 Project = Annotated[str, Field(min_length=1, description="kettle_projects 返回的项目名")]
-Table = Annotated[str, Field(min_length=1, description="表或字段全名、UID，例如 SHOP.ORDERS.ID")]
+Table = Annotated[
+    str, Field(min_length=1, description="表、数据集或字段的全名或 UID，例如 SHOP.ORDERS.ID")
+]
 File = Annotated[str, Field(min_length=1, description="项目相对路径、唯一文件名或 File UID")]
 Name = Annotated[str, Field(min_length=1, description="名称或 UID")]
 Depth = Annotated[int | None, Field(ge=1, description="最大递归深度，受项目配置上限约束")]
@@ -153,7 +155,7 @@ def create_server(
 
     @server.tool(annotations=READ)
     async def kettle_columns(project: Project, table: Name, limit: Limit = None) -> CallToolResult:
-        """按表全名或 Table UID 列出已识别的字段及其 UID。"""
+        """按表、数据集全名或 UID 列出已识别的字段及其 UID。"""
         return await call("columns", table, project=project, limit=limit)
 
     @server.tool(annotations=READ)
@@ -170,7 +172,7 @@ def create_server(
     async def kettle_upstream(
         project: Project, table: Table, depth: Depth = None, limit: Limit = None
     ) -> CallToolResult:
-        """追溯表或字段的上游来源和计算表达式，via 表示推导依据。"""
+        """追溯表、数据集或字段来源。检查 transformations、via 及 analysis_notes 中的推断限制。"""
         return await call("upstream", table, project=project, depth=depth, limit=limit)
 
     @server.tool(annotations=READ)

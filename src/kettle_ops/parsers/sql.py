@@ -2,11 +2,11 @@
 
 import logging
 
-import sqlglot
 from sqlglot import exp
 from sqlglot.errors import SqlglotError
 from sqlglot.optimizer.scope import Scope, traverse_scope
 
+from . import sql_input
 from .base import VAR, Context
 from .columns import SQLColumns
 
@@ -63,8 +63,9 @@ def parse_sql(ctx: Context, owner, text, line, connection):
         )
         return key
 
+    text, notes = sql_input.template(ctx, text, line)
     prepared = VAR.sub(marker, text)
-    statements = sqlglot.parse(prepared, read=ctx.p.dialect)
+    statements = sql_input.statements(ctx, prepared, line, notes)
     inputs = []
     for index, stmt in enumerate(statements, 1):
         if stmt is None or isinstance(stmt, exp.Semicolon):
@@ -75,6 +76,8 @@ def parse_sql(ctx: Context, owner, text, line, connection):
         sql = ctx.node(
             "SQL", f"{stmt.key.upper()} #{index}", number, owner, str(index), step=ctx.step
         )
+        if notes:
+            ctx.graph.nodes[sql].attrs["analysis_notes"] = notes
         ctx.link(owner, "DEFINES" if owner == ctx.file_id else "HAS_SQL", sql, number)
         reads, writes = [], []
         table_ids = {}
@@ -87,12 +90,19 @@ def parse_sql(ctx: Context, owner, text, line, connection):
                 raw = raw.replace(key, expression)
                 resolved = resolved.replace(key, value)
             lineno = line + table.this.meta.get("line", start) - 1
+            if resolved.startswith("$") and resolved[1:].isidentifier():
+                ctx.issue("dynamic-table", lineno, resolved, "dynamic")
+                ctx.column_warning(sql, f"{resolved} 由模板决定，相关列无法定位到物理表")
+                continue
             key = ctx.table(sql, rel, resolved, lineno, connection, raw)
             if key:
                 table_ids[id(table)] = key
                 (reads if rel == "READS" else writes).append(key)
         try:
-            SQLColumns(ctx, sql, table_ids, line).analyze(stmt, owner, writes)
+            analyzer = SQLColumns(ctx, sql, table_ids, line)
+            analyzer.analyze(stmt, owner, writes)
+            if ctx.p.sql_datasets and owner == ctx.file_id and isinstance(stmt, exp.Query):
+                writes.append(analyzer.dataset(stmt, index, number))
         except (
             SqlglotError,
             ValueError,

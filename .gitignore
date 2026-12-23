@@ -12,3 +12,6 @@ __pycache__/
 dist/
 .DS_Store
 .coverage
+# Local exports and per-machine Compose mounts may contain private information.
+/流程/
+/docker-compose.override.yml

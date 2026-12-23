@@ -21,6 +21,9 @@ class Project(BaseModel):
     dialect: str = ""
     default_connection: str = "default"
     databases: dict[str, str] = {}
+    stream_load_jobs: list[str] = []
+    repository_root: str = ""
+    sql_datasets: bool = False
     table_columns: dict[str, list[str]] = {}
     include: list[str] = ["**/*.kjb", "**/*.ktr", "**/*.sql", "**/*.properties", "**/*.sh"]
     exclude: list[str] = ["**/.git/**", "**/backup/**", "**/logs/**"]

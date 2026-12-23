@@ -1,17 +1,16 @@
+import itertools
+import re
 from collections import defaultdict, deque
-from dataclasses import replace
 
 from lxml import etree
 
 from kettle_ops.models import digest
 
+from . import streams
 from .base import DYNAMIC, Context
 from .columns import write_field
 from .sql import parse_sql
-
-
-def get(node, tag, default=""):
-    return (node.findtext(tag) or default).strip()
+from .streams import get
 
 
 def flag(node, tag, default="Y"):
@@ -103,11 +102,93 @@ def select_values(ctx, key, node, connection):
 
 STEPS = {
     "TableInput": sql_step,
+    "CsvInput": streams.file_input,
+    "ExcelInput": streams.file_input,
+    "Constant": streams.generated,
+    "SystemInfo": streams.generated,
     "ExecSQL": sql_step,
     "DBJoin": sql_step,
     "SelectValues": select_values,
     **dict.fromkeys(("TableOutput", "InsertUpdate", "Update", "Delete"), output_step),
 }
+
+
+# Only extract literal variable names. Never evaluate or persist the JavaScript.
+JS_VARIABLE = re.compile(
+    r"""//[^\n]*|/\*[\s\S]*?\*/|"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|`(?:\\.|[^`\\])*`"""
+    r"""|\bparent_job\s*\.\s*(get|set)Variable\s*\(\s*(['"])([\w.-]+)\2\s*(?=[,)])"""
+)
+
+
+def variable_entry(ctx, key, node, kind):
+    if kind == "SET_VARIABLES":
+        if filename := get(node, "filename"):
+            ctx.reference(key, filename, line_of(node, "filename"))
+        for field in node.findall("fields/field"):
+            name = get(field, "variable_name")
+            if name:
+                ctx.link(key, "SETS_VARIABLE", ctx.variable(name), field.sourceline, "dynamic")
+            else:
+                ctx.issue("dynamic-variable", field.sourceline, status="dynamic")
+        return
+    if kind == "SIMPLE_EVAL":
+        if get(node, "valuetype").lower() == "variable":
+            raw = get(node, "variablename")
+            name = raw[2:-1] if raw.startswith("${") and raw.endswith("}") else raw
+            if re.fullmatch(r"[\w.-]+", name):
+                ctx.link(
+                    key,
+                    "USES_VARIABLE",
+                    ctx.variable(name),
+                    line_of(node, "variablename"),
+                    "dynamic",
+                    origin="runtime",
+                )
+                return
+        ctx.issue("dynamic-condition", node.sourceline, status="dynamic")
+        return
+    script = node.findtext("script") or ""
+    line = line_of(node, "script")
+    for match in JS_VARIABLE.finditer(script):
+        if action := match[1]:
+            ctx.link(
+                key,
+                "SETS_VARIABLE" if action == "set" else "USES_VARIABLE",
+                ctx.variable(match[3]),
+                line + script.count("\n", 0, match.start()),
+                "dynamic",
+                origin="runtime",
+            )
+    ctx.issue("runtime-script", line, "仅提取变量读写，未执行脚本", "partial")
+
+
+def task_reference(ctx, key, node, kind, params):
+    relation = "EXECUTES" if kind == "TRANS" else "CALLS"
+    if get(node, "specification_method").lower() != "rep_name":
+        ctx.reference(
+            key, get(node, "filename"), line_of(node, "filename"), relation, parameters=params
+        )
+        return
+    # Repository paths are rooted at the export, never at the host filesystem.
+    tag, suffix = ("transname", ".ktr") if kind == "TRANS" else ("jobname", ".kjb")
+    executor = kind == "JobExecutor"
+    if executor:
+        tag = "job_name"
+    line = line_of(node, tag)
+    name = get(node, tag)
+    directory = get(node, "directory_path" if executor else "directory").strip("/")
+    if not name or DYNAMIC.search(name + directory) or ".." in directory.split("/") or "/" in name:
+        ctx.issue("dynamic-reference", line, status="dynamic")
+        return
+    if not name.lower().endswith(suffix):
+        name += suffix
+    relative = "/".join(filter(None, (directory, name)))
+    ctx.graph.nodes[key].attrs["repository_path"] = "/" + relative
+    export_path = "/".join(filter(None, (ctx.p.repository_root.strip("/"), relative)))
+    if export_path not in ctx.files:
+        ctx.issue("broken-reference", line, "/" + relative)
+        return
+    ctx.reference(key, str(ctx.p.root / export_path), line, relation, parameters=params)
 
 
 def entry(ctx, key, node, kind, connection):
@@ -116,13 +197,9 @@ def entry(ctx, key, node, kind, connection):
         params.append(get(p, "name"))
         ctx.resolve(get(p, "value"), key, p.sourceline)
     if kind in {"TRANS", "JOB"}:
-        ctx.reference(
-            key,
-            get(node, "filename"),
-            line_of(node, "filename"),
-            "EXECUTES" if kind == "TRANS" else "CALLS",
-            parameters=params,
-        )
+        task_reference(ctx, key, node, kind, params)
+    elif kind in {"SET_VARIABLES", "SIMPLE_EVAL", "EVAL"}:
+        variable_entry(ctx, key, node, kind)
     elif kind == "SQL":
         tag = "sqlfilename" if get(node, "sqlfilename") else "filename"
         filename = get(node, tag)
@@ -154,7 +231,7 @@ def infer_paths(ctx, adjacency, inputs, outputs):
                         outputs[end],
                         ctx.graph.nodes[end].line,
                         "inferred",
-                        via=[sql, *path],
+                        via=[sql, *path] if sql else path,
                     )
             for target in adjacency[end]:
                 if target not in seen:
@@ -209,17 +286,21 @@ def infer_columns(ctx, adjacency, nodes, outputs):
     # Identify traversal states by step and stream field. Reconverging branches
     # can carry different names for the same physical input column.
     received = defaultdict(set)
+    scripts = {
+        k: streams.script_sources(n) for k, n in nodes.items() if get(n, "type") == "ScriptValueMod"
+    }
     for start, (sql, fields) in ctx.streams.items():
-        if get(nodes[start], "type") not in {"TableInput", "DBJoin"}:
+        if sql and get(nodes[start], "type") not in {"TableInput", "DBJoin"}:
             continue
         for field in fields:
             if not field.name:
                 ctx.column_warning(start, "输入表达式缺少字段别名")
                 continue
             seen = set()
-            queue = deque([(start, field.name, [sql, start])])
+            queue = deque([(start, field, [sql, start] if sql else [start])])
             while queue:
-                key, name, path = queue.popleft()
+                key, current, path = queue.popleft()
+                name = current.name
                 if (key, name) in seen:
                     continue
                 seen.add((key, name))
@@ -228,9 +309,19 @@ def infer_columns(ctx, adjacency, nodes, outputs):
                 ctx.step = get(node, "name")
                 if key in outputs:
                     received[key].add(name)
-                    map_output(ctx, key, node, outputs[key], replace(field, name=name), path)
+                    if kind == "JobExecutor":
+                        streams.write_json(ctx, key, nodes[path[-2]], outputs[key], current, path)
+                        continue
+                    map_output(ctx, key, node, outputs[key], current, path)
                 if kind == "SelectValues":
-                    names = select_names(node, name)
+                    mapped = [
+                        streams.convert(current, n, f"SelectValues({name} → {n})", node.sourceline)
+                        if name != n
+                        else current
+                        for n in select_names(node, name)
+                    ]
+                elif kind in ROW_STEPS:
+                    mapped = streams.transform(node, current, scripts.get(key, {}))
                 elif key == start or kind in {
                     "Dummy",
                     "DBJoin",
@@ -239,16 +330,26 @@ def infer_columns(ctx, adjacency, nodes, outputs):
                     "Update",
                     "Delete",
                 }:
-                    names = [name]
+                    mapped = [current]
                 else:
                     ctx.column_warning(key, "步骤字段转换规则未知，追溯在此停止")
                     continue
                 for target in adjacency[key]:
-                    for output_name in names:
-                        queue.append((target, output_name, [*path, target]))
+                    if kind == "JsonOutput" and get(nodes[target], "type") != "JobExecutor":
+                        ctx.column_warning(key, "JSON 打包后仅追溯直连的 Stream Load 作业")
+                        continue
+                    for output in mapped:
+                        queue.append((target, output, [*path, target]))
 
     for key, names in received.items():
         node = nodes[key]
+        if get(node, "type") == "JobExecutor":
+            for parent, targets in adjacency.items():
+                if key in targets and get(nodes[parent], "type") == "JsonOutput":
+                    for f in nodes[parent].findall("fields/field"):
+                        if get(f, "name").upper() not in names:
+                            ctx.column_warning(key, f"JSON 映射缺少输入字段 {get(f, 'name')}")
+            continue
         if get(node, "type") == "TableOutput" and not flag(node, "specify_fields"):
             continue
         for mapping in node.xpath("fields/field|lookup/key|lookup/value|key|value"):
@@ -257,14 +358,68 @@ def infer_columns(ctx, adjacency, nodes, outputs):
                 ctx.column_warning(key, f"输出映射缺少输入字段 {stream}")
 
 
+ROW_STEPS = {
+    "GroupBy",
+    "SortRows",
+    "SwitchCase",
+    "ReplaceString",
+    "RegexEval",
+    "ScriptValueMod",
+    "SystemInfo",
+    "Constant",
+    "JsonOutput",
+}
+
+
+def strict_xml(data):
+    return etree.fromstring(
+        data, etree.XMLParser(resolve_entities=False, load_dtd=False, no_network=True)
+    )
+
+
+def recover_duplicate(data):
+    """Skip only a corrupt JsonOutput prefix duplicated by the adjacent, complete step."""
+    steps = list(re.finditer(rb"<step>.*?</step>", data, re.DOTALL))
+    for first, second in itertools.pairwise(steps):
+        if data[first.end() : second.start()].strip():
+            continue
+        prefix = re.search(rb"<name>\s*<field>", first.group())
+        if not prefix or b"<type>JsonOutput</type>" not in first.group()[: prefix.start()]:
+            continue
+        if (
+            not second.group().startswith(first.group()[: prefix.start()])
+            or b"</field>" not in first.group()[: prefix.start()]
+        ):
+            continue
+        try:
+            strict_xml(first.group())
+        except etree.XMLSyntaxError:
+            number = 1 + data.count(b"\n", 0, first.start() + prefix.start())
+            return data[: first.start()] + b"\n" * first.group().count(b"\n") + data[
+                first.end() :
+            ], number
+    return None
+
+
 def parse_xml(ctx: Context, data: bytes):
-    parser = etree.XMLParser(resolve_entities=False, load_dtd=False, no_network=True)
-    root = etree.fromstring(data, parser)
     job = ctx.path.lower().endswith(".kjb")
+    note = ""
+    try:
+        root = strict_xml(data)
+    except etree.XMLSyntaxError:
+        repair = None if job or b"<!DOCTYPE" in data else recover_duplicate(data)
+        if not repair:
+            raise
+        patched, line = repair
+        root = strict_xml(patched)
+        note = f"第 {line} 行 XML 损坏，跳过重复的 JsonOutput 残段，采用紧邻的完整步骤"
+        ctx.issue("xml-recovered", line, note, "partial")
     if root.getroottree().docinfo.doctype or root.tag != ("job" if job else "transformation"):
         raise ValueError("Unexpected XML")
     name = get(root, "name" if job else "info/name", ctx.path)
     owner = ctx.node("Job" if job else "Transformation", name, root.sourceline)
+    if note:
+        ctx.graph.nodes[owner].attrs["analysis_notes"] = [note]
     ctx.link(ctx.file_id, "DEFINES", owner, root.sourceline)
     definitions(ctx, root, owner)
     items, inputs, outputs = {}, {}, {}
@@ -290,7 +445,19 @@ def parse_xml(ctx: Context, data: bytes):
                 inputs[key] = reads
             if target:
                 outputs[key] = target
-        elif kind != "Dummy":
+        elif kind == "JobExecutor":
+            params = [get(m, "variable") for m in node.findall("parameters/variablemapping")]
+            task_reference(ctx, key, node, kind, params)
+            if target := streams.stream_target(ctx, key, node, connection):
+                outputs[key] = target
+        elif kind == "ScriptValueMod":
+            ctx.issue(
+                "runtime-script", node.sourceline, "按脚本赋值和条件推断字段，未执行脚本", "partial"
+            )
+            ctx.graph.nodes[key].attrs["analysis_notes"] = [
+                "JavaScript 步骤仅静态识别简单赋值和条件"
+            ]
+        elif kind not in ROW_STEPS and kind != "Dummy":
             ctx.issue("unsupported-step", node.sourceline, kind, "partial")
     adjacency = defaultdict(list)
     for hop in root.findall("hops/hop" if job else "order/hop"):

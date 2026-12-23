@@ -161,7 +161,7 @@ class Context:
                     return
         self.issue("broken-reference", line, raw)
 
-    def table(self, owner, relation, name, line, connection, expression=""):
+    def table(self, owner, relation, name, line, connection, expression="", status="resolved"):
         if not name or DYNAMIC.search(name) or DYNAMIC.search(connection):
             self.issue("dynamic-table", line, status="dynamic")
             return None
@@ -176,7 +176,9 @@ class Context:
                 attrs={"database": database, "environment": self.p.environment},
             )
         )
-        self.link(owner, relation, key, line, expression=expression or name, connection=connection)
+        self.link(
+            owner, relation, key, line, status, expression=expression or name, connection=connection
+        )
         return key
 
     def shell(self, owner, text, line):

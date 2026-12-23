@@ -17,3 +17,9 @@ projects:
     #   ODS.T_ORDER: [ORDER_ID]
     # Optional directory relative to root. Exposes log names and diagnostics to MCP clients.
     # log_dir: logs
+    # Optional Repository export folder, relative to this project's root.
+    # repository_root: kettle
+    # Infer JSON keys only for the listed JobExecutor repository jobs.
+    # stream_load_jobs: ["/base/load_json.kjb"]
+    # Expose standalone SELECT outputs as DATASET.<filename stem>.<column>.
+    # sql_datasets: true

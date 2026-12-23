@@ -127,7 +127,7 @@ def build(project: Project, old: Graph | None = None, *, full=False):
         paths[source] = path
         for _, key, value in properties(raw.decode(project.encoding)):
             variables[key] = (value, source)
-    signature = digest(("v3" + project.model_dump_json() + repr(configs)).encode())
+    signature = digest(("v4" + project.model_dump_json() + repr(configs)).encode())
     pid = uid("Project", project.name)
     previous = old.nodes.get(pid)
     if previous and previous.attrs.get("root") != str(project.root):
