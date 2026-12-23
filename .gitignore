@@ -15,3 +15,6 @@ dist/
 # Local exports and per-machine Compose mounts may contain private information.
 /流程/
 /docker-compose.override.yml
+
+# Local graph snapshots from other branches
+/config/.kettle-ops/

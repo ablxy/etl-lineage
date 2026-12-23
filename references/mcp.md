@@ -1,6 +1,6 @@
 # Kettle Ops MCP
 
-服务入口为 `kettle-ops-mcp`。默认 stdio，由客户端按需启动，提供 21 个只读工具。MCP 和 CLI 使用同一套项目配置、Neo4j 快照和查询逻辑。
+服务入口为 `kettle-ops-mcp`。默认 stdio，由客户端按需启动，提供 21 个只读工具。MCP 和 CLI 使用同一套项目配置、[图存储适配器](graph-adapters.md)和查询逻辑。
 
 ## 接入双容器部署
 

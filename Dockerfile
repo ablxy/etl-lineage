@@ -3,10 +3,10 @@ WORKDIR /app
 ENV UV_NO_CACHE=1 UV_PYTHON_DOWNLOADS=never
 RUN pip install --no-cache-dir uv==0.8.0
 COPY pyproject.toml uv.lock ./
-RUN uv sync --locked --no-dev --no-install-project
+RUN uv sync --locked --no-dev --extra neo4j --no-install-project
 COPY src/ src/
 COPY cypher/init.cypher cypher/init.cypher
-RUN uv sync --locked --no-dev --no-editable
+RUN uv sync --locked --no-dev --extra neo4j --no-editable
 
 FROM python:3.12-slim-bookworm
 WORKDIR /app

@@ -248,7 +248,6 @@ source = { editable = "." }
 dependencies = [
     { name = "lxml" },
     { name = "mcp" },
-    { name = "neo4j" },
     { name = "pydantic" },
     { name = "python-dotenv" },
     { name = "pyyaml" },
@@ -256,8 +255,14 @@ dependencies = [
     { name = "typer" },
 ]
 
+[package.optional-dependencies]
+neo4j = [
+    { name = "neo4j" },
+]
+
 [package.dev-dependencies]
 dev = [
+    { name = "neo4j" },
     { name = "pytest" },
     { name = "ruff" },
 ]
@@ -266,16 +271,18 @@ dev = [
 requires-dist = [
     { name = "lxml", specifier = ">=5.3,<7" },
     { name = "mcp", specifier = ">=1.30,<2" },
-    { name = "neo4j", specifier = ">=5.26,<7" },
+    { name = "neo4j", marker = "extra == 'neo4j'", specifier = ">=5.26,<7" },
     { name = "pydantic", specifier = ">=2.10,<3" },
     { name = "python-dotenv", specifier = ">=1,<2" },
     { name = "pyyaml", specifier = ">=6,<7" },
     { name = "sqlglot", specifier = ">=26,<31" },
     { name = "typer", specifier = ">=0.15,<1" },
 ]
+provides-extras = ["neo4j"]
 
 [package.metadata.requires-dev]
 dev = [
+    { name = "neo4j", specifier = ">=5.26,<7" },
     { name = "pytest", specifier = ">=8" },
     { name = "ruff", specifier = ">=0.11" },
 ]

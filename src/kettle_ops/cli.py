@@ -1,5 +1,4 @@
 import json
-import logging
 from pathlib import Path
 from typing import Annotated
 
@@ -67,7 +66,7 @@ def register(name, description, argument):
 
 for name, desc in {
     "projects": "列出配置中的项目、环境和方言",
-    "doctor": "检查 Python、配置与 Neo4j 连接",
+    "doctor": "检查 Python、配置与图存储连接",
     "init": "初始化图约束和索引",
     "scan": "全量扫描项目",
     "update": "增量同步文件及关系",
@@ -99,5 +98,4 @@ for name, desc in {
 
 
 def main():
-    logging.getLogger("neo4j").setLevel(logging.ERROR)
     app()

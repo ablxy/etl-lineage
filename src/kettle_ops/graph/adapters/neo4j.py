@@ -1,5 +1,6 @@
 """Project-scoped Neo4j storage. Only validated labels and types enter query text."""
 
+import logging
 import os
 from collections import defaultdict
 from itertools import batched
@@ -8,10 +9,43 @@ from pathlib import Path
 from neo4j import GraphDatabase
 
 from kettle_ops.config import HOME, ConfigError, Database
+from kettle_ops.graph.base import GraphQuery, GraphStore
 from kettle_ops.models import Edge, Graph, Issue, Node, uid
 
 
+class Neo4jStore(GraphStore):
+    def __init__(self, options: dict):
+        config = Database.model_validate(options)
+        self.driver = connect(config)
+        self.database = config.database
+
+    def health_check(self) -> str:
+        return self.driver.get_server_info().agent
+
+    def initialize(self) -> None:
+        with self.driver.session(database=self.database) as session:
+            initialize(session)
+
+    def load(self, project: str) -> Graph:
+        with self.driver.session(database=self.database) as session:
+            return session.execute_read(load, project)
+
+    def save(self, project: str, old: Graph, new: Graph) -> None:
+        with self.driver.session(database=self.database) as session:
+            session.execute_write(save, project, old, new)
+
+    def query(self, project: str, request: GraphQuery) -> Graph:
+        with self.driver.session(database=self.database) as session:
+            if request.command in {"upstream", "downstream"}:
+                return session.execute_read(lineage, project, request)
+            return session.execute_read(load, project, request.command)
+
+    def close(self) -> None:
+        self.driver.close()
+
+
 def connect(config: Database):
+    logging.getLogger("neo4j").setLevel(logging.ERROR)
     password = os.getenv(config.password_env)
     if not password:
         raise ConfigError("缺少 Neo4j 密码环境变量，请检查 .env")
@@ -24,7 +58,7 @@ def connect(config: Database):
 
 
 def initialize(session):
-    schema = Path(__file__).with_name("init.cypher")
+    schema = Path(__file__).parent.parent / "init.cypher"
     if not schema.exists():
         schema = HOME / "cypher/init.cypher"
     for statement in schema.read_text().split(";"):
@@ -156,3 +190,75 @@ def save(tx, project, old, new):
             ).single()["count"]
             if written != len(batch):
                 raise ConfigError("关系端点缺失，已回滚")
+
+
+def lineage(tx, project: str, request: GraphQuery) -> Graph:
+    """Expand one frontier per hop, keeping parallel evidence and cycle edges."""
+    graph = Graph()
+    initial = revision(tx, project)
+    if initial is None:
+        return graph
+
+    # Include the table prefix to distinguish unknown columns from unknown tables.
+    # Python casefold also handles names for which Cypher toLower is insufficient.
+    value = request.value
+    for row in tx.run(
+        """MATCH (n:KettleEntity {project:$p})
+           WHERE n.kind = 'Project' OR (n.kind IN ['Table','Dataset','Column']
+             AND (n.uid = $value OR toLower(n.name) IN $names OR n.name =~ '.*[^ -~].*'))
+           RETURN properties(n) AS props""",
+        p=project,
+        value=value,
+        names=[value.casefold(), value.rpartition(".")[0].casefold()],
+    ):
+        graph.add(unpack(Node, row["props"]))
+
+    roots = [
+        n
+        for n in graph.nodes.values()
+        if n.kind != "Project" and (n.uid == value or n.name.casefold() == value.casefold())
+    ]
+    column = not any(n.kind in {"Table", "Dataset"} for n in roots)
+    frontier = {n.uid for n in roots if (n.kind == "Column") == column}
+    seen = set()
+    via = set()
+    files = set()
+    relation = "DERIVED_FROM" if column else "FLOWS_TO"
+    incoming = (request.command == "upstream") != column
+    arrow = f"<-[r:{relation}]-" if incoming else f"-[r:{relation}]->"
+    # One extra hop is required for the shared depth/truncated calculation.
+    for _ in range(request.depth + 1):
+        if not frontier:
+            break
+        seen.update(frontier)
+        targets = set()
+        for row in tx.run(
+            f"""UNWIND $ids AS id
+                MATCH (a:KettleEntity {{uid:id}}){arrow}(b:KettleEntity)
+                WHERE a.project=$p AND r.project=$p AND b.project=$p
+                RETURN properties(r) AS edge, properties(b) AS node""",
+            ids=sorted(frontier),
+            p=project,
+        ):
+            props = row["edge"]
+            key = props.pop("key")
+            edge = unpack(Edge, props)
+            graph.edges[key] = edge
+            targets.add(graph.add(unpack(Node, row["node"])))
+            via.update(edge.attrs.get("via", []))
+            files.add(edge.source_file)
+        frontier = targets - seen
+
+    if files:
+        for row in tx.run(
+            """MATCH (n:KettleEntity {project:$p})
+               WHERE n.uid IN $via OR (n.kind = 'Transformation' AND n.file IN $files)
+               RETURN properties(n) AS props""",
+            p=project,
+            via=list(via),
+            files=list(files),
+        ):
+            graph.add(unpack(Node, row["props"]))
+    if revision(tx, project) != initial:
+        raise ConfigError("读取期间图谱已更新，请重试")
+    return graph

@@ -14,7 +14,6 @@ from mcp.client.stdio import stdio_client
 from mcp.client.streamable_http import streamable_http_client
 
 from kettle_ops.config import HOME, load
-from kettle_ops.graph import repository
 from kettle_ops.mcp_server import create_server
 from kettle_ops.operations import execute
 
@@ -27,6 +26,7 @@ def params(config, cwd, *options):
         command=sys.executable,
         args=["-m", "kettle_ops.mcp_server", "--config", str(config), *options],
         cwd=cwd,
+        env={k: os.environ[k] for k in ("KETTLE_NEO4J_URI", "NEO4J_PASSWORD") if k in os.environ},
     )
 
 
@@ -106,26 +106,32 @@ def test_container_config_and_health(monkeypatch, ready, status):
     asyncio.run(run())
 
 
-@pytest.mark.skipif(os.getenv("KETTLE_TEST_NEO4J") != "1", reason="requires local Neo4j")
-def test_stdio_graph_lifecycle(demo, tmp_path):
+@pytest.mark.parametrize(
+    "backend", ["example"] + (["neo4j"] if os.getenv("KETTLE_TEST_NEO4J") == "1" else [])
+)
+def test_stdio_graph_lifecycle(demo, tmp_path, backend, example_plugin):
     project = demo.name = "test_mcp_" + uuid4().hex
     demo.log_dir = tmp_path / "logs"
     demo.log_dir.mkdir()
     (demo.log_dir / "test.log").write_text("2026/01/01 01:02:03 - test - ERROR: ORA-00942")
     path = tmp_path / "projects.yaml"
-    path.write_text(yaml.safe_dump({"projects": [demo.model_dump(mode="json")]}))
-    db = load(path).neo4j
+    config = {"projects": [demo.model_dump(mode="json")]}
+    server = params(path, tmp_path, "--allow-write")
+    if backend == "example":
+        config["graph"] = {"backend": backend, "options": {"directory": str(tmp_path / "store")}}
+        server.env = {"PYTHONPATH": example_plugin}
+    path.write_text(yaml.safe_dump(config))
 
     async def run():
         async with (
-            stdio_client(params(path, tmp_path, "--allow-write")) as channels,
+            stdio_client(server) as channels,
             ClientSession(*channels) as session,
         ):
             await session.initialize()
             tools = (await session.list_tools()).tools
             assert {t.name for t in tools if not t.annotations.readOnlyHint} == WRITES
-            await invoke(session, "doctor")
             await invoke(session, "init")
+            assert (await invoke(session, "doctor"))["results"][0]["backend"] == backend
             first = await invoke(session, "scan", project=project)
             assert first["results"][0]["files"] == 6
             for cmd, kwargs in [
@@ -168,6 +174,13 @@ def test_stdio_graph_lifecycle(demo, tmp_path):
                 "status"
             ] == "stale"
 
+    if backend == "example":
+        asyncio.run(run())
+        return
+
+    from kettle_ops.graph.adapters import neo4j as repository
+
+    db = load(path).neo4j
     with repository.connect(db) as driver, driver.session(database=db.database) as session:
         try:
             asyncio.run(run())

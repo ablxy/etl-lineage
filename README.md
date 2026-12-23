@@ -1,6 +1,10 @@
 # Kettle Ops · MCP 双容器部署
 
-用 Python 静态分析本地 Pentaho Kettle 项目，通过 Neo4j 保存可追溯的任务依赖、表级和字段级血缘。可以从 CLI 独立运行，或将整个仓库作为 [Agent Skill](SKILL.md) 使用。扫描器只读取配置范围内的文件，不启动 Kettle、不连接业务库、不执行项目 SQL 和 Shell。
+用 Python 静态分析本地 Pentaho Kettle 项目，默认通过 Neo4j 保存可追溯的任务依赖、表级和字段级血缘。可以从 CLI 独立运行，或将整个仓库作为 [Agent Skill](SKILL.md) 使用。扫描器只读取配置范围内的文件，不启动 Kettle、不连接业务库、不执行项目 SQL 和 Shell。
+
+## 图数据库适配器
+
+CLI 和 MCP 共用 `GraphStore`。双容器部署默认使用 Neo4j，已有配置仍可用。其他图库可以独立打包为 Python 插件，安装后通过 `graph.backend` 切换。选择第三方插件时请使用包含该插件的运行环境，默认 Compose 仍会启动 Neo4j。详见 [插件开发与验收](references/graph-adapters.md) 和 [独立示例包](examples/graph-adapter/)。
 
 ## 双容器分支
 
@@ -125,7 +129,7 @@ codex mcp add kettle-ops -- "$PWD/.venv/bin/kettle-ops-mcp" --config "$PWD/sampl
 
 ## 接入实际项目
 
-在本地 config/projects.yaml 的 projects 列表增加一项。新项目、不同根目录和各运行环境建议使用独立的项目名。相对 root 以 YAML 所在目录为基准，properties 路径以项目根目录为基准。也可以用 `--config` 指定包含 neo4j、analysis、projects 的单个 YAML。
+在本地 config/projects.yaml 的 projects 列表增加一项。新项目、不同根目录和各运行环境建议使用独立的项目名。相对 root 以 YAML 所在目录为基准，properties 路径以项目根目录为基准。也可以用 `--config` 指定包含 graph、analysis、projects 的单个 YAML。
 
 ```yaml
   - name: erp_prod

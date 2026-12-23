@@ -32,6 +32,12 @@ class Project(BaseModel):
     encoding: str = "utf-8-sig"
 
 
+class GraphConfig(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    backend: str = Field(pattern=r"^[a-z][a-z0-9_-]*$")
+    options: dict[str, object] = {}
+
+
 class Database(BaseModel):
     model_config = ConfigDict(extra="forbid")
     uri: str = Field(default_factory=lambda: f"bolt://127.0.0.1:{os.getenv('NEO4J_PORT', '7687')}")
@@ -46,9 +52,17 @@ class Analysis(BaseModel):
 
 
 class Settings(BaseModel):
-    neo4j: Database = Database()
+    graph: GraphConfig = GraphConfig(backend="neo4j")
+
     projects: list[Project]
     analysis: Analysis = Analysis()
+
+    @property
+    def neo4j(self) -> Database:
+        """Compatibility accessor for existing Neo4j integrations."""
+        if self.graph.backend != "neo4j":
+            raise ConfigError("当前项目没有使用 Neo4j")
+        return Database.model_validate(self.graph.options)
 
     def select(self, name: str | None) -> Project:
         if name is None and len(self.projects) == 1:
@@ -66,10 +80,16 @@ def load(path: Path | None = None) -> Settings:
     if "projects" not in data:
         path = path.with_name("projects.yaml")
         data.update(yaml.safe_load(path.read_text()))
-    data.setdefault("neo4j", {})
+    if "graph" in data and "neo4j" in data:
+        raise ConfigError("graph 与旧版 neo4j 配置不能同时指定")
+    if "graph" not in data:
+        data["graph"] = {"backend": "neo4j", "options": data.pop("neo4j", {})}
     settings = Settings.model_validate(data)
-    if uri := os.getenv("KETTLE_NEO4J_URI"):
-        settings.neo4j.uri = uri
+    if settings.graph.backend == "neo4j":
+        db = settings.neo4j
+        if uri := os.getenv("KETTLE_NEO4J_URI"):
+            db.uri = uri
+        settings.graph.options = db.model_dump()
     if len({p.name for p in settings.projects}) != len(settings.projects):
         raise ConfigError("项目名必须唯一")
     for p in settings.projects:

@@ -3,7 +3,6 @@
 import argparse
 import asyncio
 import json
-import logging
 from pathlib import Path
 from typing import Annotated, Literal
 
@@ -69,7 +68,7 @@ def create_server(
         return JSONResponse({"status": "unavailable"}, status_code=503)
 
     async def call(command, value="", *, project=None, depth=None, limit=None):
-        # Keep blocking filesystem and Neo4j operations off the MCP event loop.
+        # Keep blocking filesystem and graph operations off the MCP event loop.
         try:
             data = await asyncio.to_thread(
                 execute, command, value, project=project, depth=depth, limit=limit, path=config_path
@@ -90,7 +89,7 @@ def create_server(
 
     @server.tool(annotations=READ)
     async def kettle_doctor() -> CallToolResult:
-        """检查 Python、项目目录及 Neo4j 连接。"""
+        """检查 Python、项目目录及图存储连接。"""
         return await call("doctor")
 
     @server.tool(annotations=READ)
@@ -212,17 +211,17 @@ def create_server(
 
         @server.tool(annotations=INIT)
         async def kettle_init() -> CallToolResult:
-            """在配置的 Neo4j 数据库创建图谱约束和索引。"""
+            """在配置的图存储中初始化结构和索引。"""
             return await call("init")
 
         @server.tool(annotations=SYNC)
         async def kettle_scan(project: Project) -> CallToolResult:
-            """全量扫描项目并更新 Neo4j 快照，清理已删除文件的节点和关系。"""
+            """全量扫描项目并更新图谱快照，清理已删除文件的节点和关系。"""
             return await call("scan", project=project)
 
         @server.tool(annotations=SYNC)
         async def kettle_update(project: Project) -> CallToolResult:
-            """按哈希增量更新 Neo4j 图谱，清理已删除文件的节点和关系。"""
+            """按哈希增量更新图谱，清理已删除文件的节点和关系。"""
             return await call("update", project=project)
 
     return server
@@ -249,7 +248,6 @@ def main():
         parser.error("端口应在 1 到 65535 之间")
     if args.allow_write and args.transport != "stdio":
         parser.error("--allow-write 仅支持 stdio")
-    logging.getLogger("neo4j").setLevel(logging.ERROR)
     server = create_server(
         args.config, allow_write=args.allow_write, port=args.port, host=args.host
     )

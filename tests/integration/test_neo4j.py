@@ -10,7 +10,6 @@ from typer.testing import CliRunner
 
 from kettle_ops.cli import app
 from kettle_ops.config import ConfigError, load
-from kettle_ops.graph import repository
 from kettle_ops.scanner import build
 
 pytestmark = pytest.mark.skipif(
@@ -22,6 +21,8 @@ def test_cli_and_transactions(demo, tmp_path):
     name = demo.name = "test_" + uuid4().hex
     config = tmp_path / "test.yaml"
     config.write_text(yaml.safe_dump({"projects": [demo.model_dump(mode="json")]}))
+    from kettle_ops.graph.adapters import neo4j as repository
+
     db = load(config).neo4j
     runner = CliRunner()
 

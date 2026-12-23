@@ -8,7 +8,6 @@ from uuid import uuid4
 import pytest
 
 from kettle_ops.config import HOME, ConfigError, Project, load
-from kettle_ops.graph import repository
 from kettle_ops.models import Graph
 from kettle_ops.scanner import build
 from kettle_ops.services.query import Query
@@ -51,6 +50,8 @@ def scan(request):
     if request.param == "memory":
         yield update
         return
+    from kettle_ops.graph.adapters import neo4j as repository
+
     db = load(CONFIG).neo4j
     with repository.connect(db) as driver, driver.session(database=db.database) as session:
         repository.initialize(session)
