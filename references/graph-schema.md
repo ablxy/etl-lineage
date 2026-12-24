@@ -24,6 +24,23 @@
 
 resolved 表示静态解析成功。partial 表示覆盖不完整，unresolved 表示缺少可确定的目标，dynamic 表示依赖运行时值。failed 表示从未成功解析。stale 是上次成功解析的结果，行号可能对应旧文件。源文件解析异常详见 errors。
 
+## 字段来源类型
+
+升级后按项目运行一次 `update`，扫描器会重新解析文件。字段节点 Column、写入关系 WRITES_COLUMN 和字段血缘关系 DERIVED_FROM 都带有 `origin_type`。它描述目标字段的生成方式，后续单纯改名保留之前的聚合、计算或生成类型。
+
+| 类型 | 含义 |
+|---|---|
+| DIRECT | 直接读取或同名复制 |
+| RENAME | 字段改名 |
+| CALCULATED | 表达式计算、字符串处理等 |
+| AGGREGATED | SUM、MAX、COUNT 等聚合 |
+| CONSTANT | SQL 字面量或 Kettle 常量 |
+| SYSTEM | 系统信息或当前时间等系统函数 |
+| SCRIPT | 从脚本静态推断的赋值 |
+| UNKNOWN | 证据不足，或同一字段存在多种写入类型 |
+
+用 `columns` 查看每个字段的 `attrs.origin_type`。按字段查 `upstream` 时，即使上游列表为空，也可从 `summary.origin_type` 区分常量、系统生成和来源未知。若 `source_only` 为 true，当前项目只读该字段，CSV 和 Excel 输入按直接读取标记，外部表字段的生成方式未知。多个写入类型共存时，`origin_types` 列出各类型，可用 `usage` 逐条核对写入证据。遇到字段无法识别时，用 `column-issues` 和 `errors` 检查解析缺口。
+
 ## 数据集与推导依据
 
 Dataset 表示文件输入或独立 SQL 的查询结果，通过 HAS_COLUMN 关联 Column。输入步骤使用 READS 关联 Dataset，独立 SQL 使用 PRODUCES 关联 Dataset。项目启用 `sql_datasets: true` 时，独立查询的输出可按 `DATASET.文件主名.字段名` 查询。文件内的后续查询加语句序号后缀。数据集和物理表独立计数。SETS_VARIABLE 表示变量赋值，动态脚本不保存变量值。

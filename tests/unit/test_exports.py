@@ -193,6 +193,8 @@ def test_csv_load_is_opt_in_and_requires_payload(tmp_path):
     assert q.run("inspect", "broken-references")[0]["detail"] == "/lib/loader.kjb"
     assert len(q.run("columns", "ods.orders")) == 3
     r = q.run("upstream", "ODS.ORDERS.TOTAL")[0]
+    assert r["origin_type"] == "SCRIPT"
+    assert q.run("upstream", "ODS.ORDERS.SKU")[0]["origin_type"] == "RENAME"
     assert r["source"] == "CSV.SALES.ITEM-PRICE"
     assert "SUM(ITEM-PRICE)" in str(r["transformations"]) and "JavaScript" in str(
         r["transformations"]
@@ -200,6 +202,7 @@ def test_csv_load_is_opt_in_and_requires_payload(tmp_path):
     assert r["status"] == "inferred" and r["analysis_notes"]
     assert q.run("usage", "ODS.ORDERS.MARK")[0]["expression"] == "Constant"
     assert not q.run("upstream", "ODS.ORDERS.MARK")
+    assert q.summary["origin_type"] == "CONSTANT"
     assert "canary-9048" not in q.g.model_dump_json()
     path.write_text(loader_xml(payload="wrong"))
     q = scan(tmp_path, **opts)

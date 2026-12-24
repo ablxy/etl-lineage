@@ -213,3 +213,65 @@ def test_predicates_survive_missing_schema_and_group_alias(tmp_path):
     assert q.run("usage", "B.ENABLED")[0]["role"] == "where"
     assert not q.run("search", "SALES.NET")
     assert origins(q, "TOTALS.NET") == {"SALES.AMOUNT"}
+
+
+def test_sql_origin_types_and_no_source_summary(tmp_path):
+    q = sql_query(
+        tmp_path,
+        """INSERT INTO dst (id, alias_id, amount, total, flag, ts, n)
+           WITH q AS (SELECT id, id AS renamed, qty * price AS net,
+                             SUM(price) AS s, 'private-string' AS tag,
+                             CURRENT_TIMESTAMP AS created, COUNT(*) AS cnt
+                      FROM src GROUP BY id, qty, price)
+           SELECT id, renamed, net, s, tag, created, cnt FROM q""",
+    )
+    assert {n["attrs"]["column"]: n["attrs"]["origin_type"] for n in q.run("columns", "dst")} == {
+        "ID": "DIRECT",
+        "ALIAS_ID": "RENAME",
+        "AMOUNT": "CALCULATED",
+        "TOTAL": "AGGREGATED",
+        "FLAG": "CONSTANT",
+        "TS": "SYSTEM",
+        "N": "AGGREGATED",
+    }
+    assert q.run("upstream", "dst.total")[0]["origin_type"] == "AGGREGATED"
+    for col, origin in [("flag", "CONSTANT"), ("ts", "SYSTEM"), ("n", "AGGREGATED")]:
+        assert not q.run("upstream", "dst." + col)
+        assert q.summary == {"origin_type": origin}
+        assert q.run("usage", "dst." + col)[0]["origin_type"] == origin
+    assert not q.run("upstream", "src.price")
+    assert q.summary == {"origin_type": "UNKNOWN", "source_only": True}
+    assert "private-string" not in q.g.model_dump_json()
+
+
+def test_unknown_origins_and_values(tmp_path):
+    q = sql_query(
+        tmp_path,
+        """CREATE TABLE dst AS SELECT id AS ambiguous, a.id + id AS uncertain
+           FROM a JOIN b ON a.k = b.k;
+           INSERT INTO settings (flag, ts) VALUES (1, now()), (0, now())""",
+    )
+    assert not q.run("upstream", "dst.ambiguous")
+    assert q.summary == {"origin_type": "UNKNOWN"}
+    assert q.run("upstream", "dst.uncertain")[0]["origin_type"] == "UNKNOWN"
+    assert q.run("usage", "settings.flag")[0]["origin_type"] == "CONSTANT"
+    assert q.run("usage", "settings.ts")[0]["origin_type"] == "SYSTEM"
+
+
+def test_origins_merge_across_files_and_recompute_on_delete(tmp_path):
+    p = Project(name="x", root=tmp_path)
+    (tmp_path / "first.sql").write_text("INSERT INTO dst (id) SELECT id FROM src")
+    second = tmp_path / "second.sql"
+    second.write_text("INSERT INTO dst (id) SELECT 1")
+    (tmp_path / "third.sql").write_text("INSERT INTO report (id) SELECT id FROM dst")
+    before = build(p)
+    q = Query(before, p.name, 5)
+    assert {
+        r["origin_type"] for r in q.run("usage", "dst.id") if r["relation"] == "WRITES_COLUMN"
+    } == {"DIRECT", "CONSTANT"}
+    assert q.summary["origin_types"] == ["CONSTANT", "DIRECT"]
+    second.unlink()
+    after = build(p, before)
+    assert Query(after, p.name, 5).run("columns", "dst")[0]["attrs"]["origin_type"] == "DIRECT"
+    assert "origin_types" not in Query(after, p.name, 5).run("columns", "dst")[0]["attrs"]
+    assert q.run("columns", "dst")[0]["attrs"]["origin_types"] == ["CONSTANT", "DIRECT"]

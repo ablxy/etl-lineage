@@ -154,7 +154,7 @@ def create_server(
 
     @server.tool(annotations=READ)
     async def kettle_columns(project: Project, table: Name, limit: Limit = None) -> CallToolResult:
-        """按表、数据集全名或 UID 列出已识别的字段及其 UID。"""
+        """按表、数据集全名或 UID 列出字段、UID 和 attrs.origin_type 来源类型。"""
         return await call("columns", table, project=project, limit=limit)
 
     @server.tool(annotations=READ)
@@ -171,7 +171,7 @@ def create_server(
     async def kettle_upstream(
         project: Project, table: Table, depth: Depth = None, limit: Limit = None
     ) -> CallToolResult:
-        """追溯表、数据集或字段来源。检查 transformations、via 及 analysis_notes 中的推断限制。"""
+        """追溯表或字段来源。字段查询即使结果为空也应核对 summary.origin_type 和 source_only。"""
         return await call("upstream", table, project=project, depth=depth, limit=limit)
 
     @server.tool(annotations=READ)

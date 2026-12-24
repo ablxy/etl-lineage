@@ -315,7 +315,13 @@ def infer_columns(ctx, adjacency, nodes, outputs):
                     map_output(ctx, key, node, outputs[key], current, path)
                 if kind == "SelectValues":
                     mapped = [
-                        streams.convert(current, n, f"SelectValues({name} → {n})", node.sourceline)
+                        streams.convert(
+                            current,
+                            n,
+                            f"SelectValues({name} → {n})",
+                            node.sourceline,
+                            current.origin_as(n),
+                        )
                         if name != n
                         else current
                         for n in select_names(node, name)

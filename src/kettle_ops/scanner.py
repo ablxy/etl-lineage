@@ -109,6 +109,33 @@ def index_previous(old):
     return groups
 
 
+def annotate_origins(graph: Graph):
+    # A shared Column can be read and written by multiple files. Recompute after
+    # merging, without mutating nodes reused from the previous snapshot.
+    writers = defaultdict(set)
+    for edge in graph.edges.values():
+        if edge.relation == "WRITES_COLUMN":
+            writers[edge.target].add(edge.attrs.get("origin_type", "UNKNOWN"))
+    for key, node in graph.nodes.items():
+        if node.kind != "Column":
+            continue
+        attrs = node.attrs.copy()
+        attrs.pop("origin_types", None)
+        attrs.pop("source_only", None)
+        types = sorted(writers[key])
+        if not types:
+            attrs["source_only"] = True
+            attrs["origin_type"] = (
+                "DIRECT" if attrs.get("format") in {"CSV", "EXCEL"} else "UNKNOWN"
+            )
+        elif len(types) == 1:
+            attrs["origin_type"] = types[0]
+        else:
+            attrs["origin_type"] = "UNKNOWN"
+            attrs["origin_types"] = types
+        graph.nodes[key] = node.model_copy(update={"attrs": attrs})
+
+
 def build(project: Project, old: Graph | None = None, *, full=False):
     old = old or Graph()
     if not project.root.is_dir():
@@ -127,7 +154,7 @@ def build(project: Project, old: Graph | None = None, *, full=False):
         paths[source] = path
         for _, key, value in properties(raw.decode(project.encoding)):
             variables[key] = (value, source)
-    signature = digest(("v4" + project.model_dump_json() + repr(configs)).encode())
+    signature = digest(("v5" + project.model_dump_json() + repr(configs)).encode())
     pid = uid("Project", project.name)
     previous = old.nodes.get(pid)
     if previous and previous.attrs.get("root") != str(project.root):
@@ -220,6 +247,7 @@ def build(project: Project, old: Graph | None = None, *, full=False):
             source_file = graph.nodes[uid("File", project.name, e.source_file)]
             if source_file.status == "resolved":
                 source_file.status = "partial"
+    annotate_origins(graph)
     stats.update(
         columns=sum(n.kind == "Column" for n in graph.nodes.values()),
         column_links=sum(e.relation == "DERIVED_FROM" for e in graph.edges.values()),

@@ -3,11 +3,16 @@
 from dataclasses import dataclass, replace
 from dataclasses import field as dataclass_field
 from pathlib import Path
+from typing import Literal
 
 from sqlglot import exp
 from sqlglot.optimizer.scope import Scope, traverse_scope
 
 from .base import Context
+
+type Origin = Literal[
+    "DIRECT", "RENAME", "CALCULATED", "AGGREGATED", "CONSTANT", "SYSTEM", "SCRIPT", "UNKNOWN"
+]
 
 
 @dataclass(frozen=True)
@@ -18,6 +23,45 @@ class Field:
     line: int
     unnested: bool = False
     traces: dict[str, tuple[str, ...]] = dataclass_field(default_factory=dict)
+    origin_type: Origin = "UNKNOWN"
+
+    def origin_as(self, name: str) -> Origin:
+        # A final alias or JSON mapping must preserve an earlier computation.
+        if self.origin_type == "DIRECT" and name.upper() != self.name.upper():
+            return "RENAME"
+        return self.origin_type
+
+
+def sql_origin(expr, name: str, refs: list[Field | None]) -> Origin:
+    expr = expr.unnest()
+    if any(ref is None or ref.origin_type == "UNKNOWN" for ref in refs):
+        return "UNKNOWN"
+    if isinstance(expr, exp.Column):
+        return refs[0].origin_as(name) if refs and refs[0] else "UNKNOWN"
+    if expr.find(exp.AggFunc):
+        return "AGGREGATED"
+    if isinstance(expr, (exp.Literal, exp.Boolean, exp.Null, exp.HexString, exp.RawString)):
+        return "UNKNOWN" if "__KETTLE_VAR_" in expr.name.upper() else "CONSTANT"
+    if isinstance(expr, exp.Neg) and isinstance(expr.this, exp.Literal):
+        return "CONSTANT"
+    if isinstance(expr, (exp.CurrentTimestamp, exp.CurrentDate, exp.CurrentTime, exp.CurrentUser)):
+        return "SYSTEM"
+    if isinstance(expr, exp.Anonymous) and not expr.expressions:
+        return "SYSTEM" if expr.name.upper() in {"NOW", "GETDATE", "SYSDATE"} else "UNKNOWN"
+    if expr.find(exp.Placeholder, exp.Parameter):
+        return "UNKNOWN"
+    return "CALCULATED"
+
+
+def union_origin(left: Field, right: Field) -> Origin:
+    origins = {left.origin_type, right.origin_as(left.name)}
+    if "UNKNOWN" in origins:
+        return "UNKNOWN"
+    if len(origins) == 1:
+        return left.origin_type
+    if origins == {"DIRECT", "RENAME"}:
+        return "RENAME"
+    return "CALCULATED"
 
 
 def trace_fields(refs, expression, line):
@@ -65,7 +109,12 @@ def write_field(ctx, owner, table, name, field, line, via, *, inferred=False):
         ctx.column_warning(owner, "目标列名无法确定")
         return
     target = ctx.column(table, name, line)
-    attrs = {"expression": field.expression, "via": via, "source_line": field.line}
+    attrs = {
+        "expression": field.expression,
+        "via": via,
+        "source_line": field.line,
+        "origin_type": field.origin_as(name),
+    }
     ctx.link(owner, "WRITES_COLUMN", target, line, "inferred" if inferred else "resolved", **attrs)
     for source in sorted(field.sources):
         ctx.link(
@@ -107,6 +156,7 @@ class SQLColumns:
             name,
             line,
             traces={key: (f"{line} · {self.ctx.graph.nodes[key].name}",)},
+            origin_type="DIRECT",
         )
 
     def resolve(self, col, sources, role):
@@ -154,7 +204,14 @@ class SQLColumns:
         if isinstance(expr, exp.Column) and refs and refs[0]:
             calculation = refs[0].expression
         step = "" if isinstance(expr, exp.Column) else calculation
-        return Field(name, origins, calculation, line, traces=trace_fields(refs, step, line))
+        return Field(
+            name,
+            origins,
+            calculation,
+            line,
+            traces=trace_fields(refs, step, line),
+            origin_type=sql_origin(expr, name, refs),
+        )
 
     def expand(self, star, sources):
         selected = (
@@ -205,6 +262,7 @@ class SQLColumns:
                 replace(
                     field,
                     unnested=True,
+                    origin_type="UNKNOWN" if field.origin_type == "UNKNOWN" else "CALCULATED",
                     expression=calculation,
                     traces=trace_fields([field], calculation, field.line),
                 )
@@ -280,6 +338,7 @@ class SQLColumns:
                         a,
                         sources=a.sources | b.sources,
                         expression="UNION",
+                        origin_type=union_origin(a, b),
                         unnested=False,
                         traces=trace_fields(
                             [a, b],
@@ -293,7 +352,9 @@ class SQLColumns:
                 continue
             if fields is not None:
                 for i, alias in enumerate(scope.outer_columns[: len(fields)]):
-                    fields[i] = replace(fields[i], name=alias.upper())
+                    fields[i] = replace(
+                        fields[i], name=alias.upper(), origin_type=fields[i].origin_as(alias)
+                    )
                 self.projections[id(node)] = fields
 
     def dataset(self, stmt, index, number):
@@ -378,8 +439,16 @@ class SQLColumns:
         else:
             names = self.ctx.schema(target)
         if isinstance(stmt.expression, exp.Values):
-            for name in names:
-                field = Field(name, frozenset(), "VALUES", self.position(stmt))
+            rows = stmt.expression.expressions
+            for index, name in enumerate(names):
+                kinds = {
+                    sql_origin(row.expressions[index], name, [])
+                    if index < len(row.expressions)
+                    else "UNKNOWN"
+                    for row in rows
+                }
+                origin = kinds.pop() if len(kinds) == 1 else "UNKNOWN"
+                field = Field(name, frozenset(), "VALUES", self.position(stmt), origin_type=origin)
                 write_field(self.ctx, self.sql, target, name, field, field.line, [self.sql])
             return
         if not isinstance(stmt.expression, exp.Query):

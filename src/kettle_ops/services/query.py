@@ -163,6 +163,14 @@ class Query:
         if column or not is_table:
             self.column_warnings()
         roots = self.find("Column" if column else "Table", value)
+        if column and roots:
+            attrs = self.nodes[next(iter(roots))].attrs
+            if "origin_type" not in attrs:
+                self.warnings.append("旧快照缺少字段来源类型，请执行 update")
+            self.summary["origin_type"] = attrs.get("origin_type", "UNKNOWN")
+            for key in ("origin_types", "source_only"):
+                if key in attrs:
+                    self.summary[key] = attrs[key]
         reached = set(roots)
         flows = []
         if cmd != "usage":
@@ -248,6 +256,7 @@ class Query:
         return rows
 
     def run(self, cmd, value=""):
+        self.summary = {}
         if cmd == "status":
             meta = self.nodes[uid("Project", self.project)].attrs
             return [{k: v for k, v in meta.items() if k not in {"config", "revision"}}]

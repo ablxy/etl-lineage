@@ -5,7 +5,7 @@ from collections import defaultdict
 from dataclasses import replace
 from pathlib import Path
 
-from .columns import Field, trace_fields, write_field
+from .columns import Field, Origin, trace_fields, write_field
 
 
 def get(node, tag, default=""):
@@ -32,6 +32,7 @@ def file_input(ctx, key, node, connection):
                 name,
                 item.sourceline,
                 traces={col: (f"{item.sourceline} · {fmt}.{name}",)},
+                origin_type="DIRECT",
             )
         )
     if not fields:
@@ -89,7 +90,13 @@ def generated(ctx, key, node, connection):
     ctx.streams[key] = (
         None,
         [
-            Field(get(item, "name").upper(), frozenset(), plugin, item.sourceline)
+            Field(
+                get(item, "name").upper(),
+                frozenset(),
+                plugin,
+                item.sourceline,
+                origin_type="CONSTANT" if plugin == "Constant" else "SYSTEM",
+            )
             for item in node.findall("fields/field")
             if get(item, "name")
         ],
@@ -97,9 +104,13 @@ def generated(ctx, key, node, connection):
     return [], None
 
 
-def convert(field, name, operation, line):
+def convert(field, name, operation, line, origin: Origin = "CALCULATED"):
     return replace(
-        field, name=name, expression=operation, traces=trace_fields([field], operation, line)
+        field,
+        name=name,
+        expression=operation,
+        traces=trace_fields([field], operation, line),
+        origin_type="UNKNOWN" if field.origin_type == "UNKNOWN" else origin,
     )
 
 
@@ -116,12 +127,15 @@ def transform(node, field, scripts):
             if get(item, "subject").upper() == name:
                 target = get(item, "aggregate").upper()
                 operation = get(item, "type")
-                outputs[target] = convert(field, target, f"{operation}({name})", item.sourceline)
+                outputs[target] = convert(
+                    field, target, f"{operation}({name})", item.sourceline, "AGGREGATED"
+                )
         return list(outputs.values())
     if kind == "ScriptValueMod":
         targets = scripts.get(name, set())
         results = [
-            convert(field, n, f"JavaScript({name} → {n})", node.sourceline) for n in sorted(targets)
+            convert(field, n, f"JavaScript({name} → {n})", node.sourceline, "SCRIPT")
+            for n in sorted(targets)
         ]
         if not any(get(f, "rename", get(f, "name")).upper() == name for f in fields):
             results.append(field)
